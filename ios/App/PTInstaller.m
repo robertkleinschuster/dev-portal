@@ -24,7 +24,10 @@ static const NSTimeInterval kNextAfter = 1.5;
     DPOpenInOrder(urls, ^(NSURL *url, void (^opened)(BOOL)) {
         [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL ok) {
             // public: which URL was opened is what tells whether Safari got it (NSLog's arguments show as <private>)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunknown-attributes"   // the SDK's os_log macro names an attribute clang-22 doesn't know
             os_log(OS_LOG_DEFAULT, "portal: install %{public}@: %{public}@ %{public}@", name, ok ? @"opened" : @"could not open", url.absoluteString);
+#pragma clang diagnostic pop
             opened(ok);
         }];
     }, ^(NSURL *opened) {

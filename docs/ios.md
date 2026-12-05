@@ -53,7 +53,11 @@ tools/ios publish "…"    # build, then devportal publish with release notes
 
 ## Behaviour
 
-- **Installing** opens `<page>/install` (https). Safari comes to the front, follows the 302 and asks.
+- **Installing** opens `<page>/install` as `x-safari-https://…` (iOS 17+), so it is always Safari, whatever
+  the default browser: Firefox or Chrome would open the https page and not hand the redirect to iOS's
+  installer. If that URL can't be opened, the app opens the https page, then the itms link
+  (`DPRelease installURLs`, `DPOpenInOrder`); the log names the URL opened. Safari comes to the front,
+  follows the 302 and asks.
   The app never opens the itms-services link itself: from a foreground app, iOS leaves that install
   pending. A rollback opens `<page>/builds/<build>/install`.
 - **Alle aktualisieren** is a queue. iOS asks for each app in Safari, so the app opens one install at a
