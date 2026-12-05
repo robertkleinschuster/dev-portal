@@ -12,7 +12,7 @@ NSString *PTDateText(NSDate *date) {
         f.locale = German();
         [f setLocalizedDateFormatFromTemplate:@"dMMMy"];   // "5. Dez. 2026" (the medium style writes 05.12.2026)
     });
-    return [f stringFromDate:date];
+    return [[f stringFromDate:date] stringByReplacingOccurrencesOfString:@" " withString:@"\u00a0"];   // a date never breaks inside
 }
 
 NSString *PTAgoText(NSDate *date) {

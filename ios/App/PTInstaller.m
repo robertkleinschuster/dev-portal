@@ -1,4 +1,5 @@
 #import "PTInstaller.h"
+#import <os/log.h>
 
 NSString *const PTInstallerChanged = @"PTInstallerChanged";
 
@@ -22,7 +23,8 @@ static const NSTimeInterval kNextAfter = 1.5;
 - (void)open:(NSArray *)urls name:(NSString *)name {
     DPOpenInOrder(urls, ^(NSURL *url, void (^opened)(BOOL)) {
         [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL ok) {
-            NSLog(@"portal: install %@: %@ %@", name, ok ? @"opened" : @"could not open", url);
+            // public: which URL was opened is what tells whether Safari got it (NSLog's arguments show as <private>)
+            os_log(OS_LOG_DEFAULT, "portal: install %{public}@: %{public}@ %{public}@", name, ok ? @"opened" : @"could not open", url.absoluteString);
             opened(ok);
         }];
     }, ^(NSURL *opened) {
