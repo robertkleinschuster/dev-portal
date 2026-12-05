@@ -1,0 +1,68 @@
+#!/bin/bash
+# service -- the portal as a LaunchDaemon (starts at boot, before anyone logs in; restarted if it ends).
+# It runs as the installing user, not root: port 8443 needs no privileges, and the published builds,
+# the certificate and ~/.config/dev-portal belong to that user. Only placing the plist in
+# /Library/LaunchDaemons needs the admin password.
+#
+#   tools/service install     build, copy the binary to ~/Library/Application Support/DevPortal/bin,
+#                             link it as /usr/local/bin/devportal, install + load the daemon
+#   tools/service restart     after a rebuild: copy the binary, restart the daemon
+#   tools/service uninstall
+#   tools/service status
+set -u
+cd "$(dirname "$0")/.."
+LABEL=de.devportal
+PLIST=/Library/LaunchDaemons/$LABEL.plist
+BIN_DIR="$HOME/Library/Application Support/DevPortal/bin"
+BIN="$BIN_DIR/devportal"
+LOG_DIR="$HOME/Library/Logs/DevPortal"
+SUDO=(sudo)
+[ -n "${DEVPORTAL_SUDO_PASS:-}" ] && SUDO=(sh -c 'printf "%s\n" "$DEVPORTAL_SUDO_PASS" | sudo -S -k -p "" "$@"' sudo)
+
+copy_binary() {
+  tools/build >/dev/null || exit 1
+  mkdir -p "$BIN_DIR" "$LOG_DIR"
+  cp build/devportal "$BIN.new" && mv "$BIN.new" "$BIN" || exit 1
+}
+
+case "${1:-status}" in
+  install)
+    copy_binary
+    T=$(mktemp -t devportal)
+    cat > "$T" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$BIN</string><string>serve</string></array>
+  <key>UserName</key><string>$(id -un)</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>HOME</key><string>$HOME</string>
+    <key>PATH</key><string>/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>$LOG_DIR/portal.log</string>
+  <key>StandardErrorPath</key><string>$LOG_DIR/portal.log</string>
+</dict></plist>
+EOF
+    plutil -lint "$T" >/dev/null || exit 1
+    if [ -f "$PLIST" ]; then "${SUDO[@]}" launchctl unload "$PLIST" 2>/dev/null; fi
+    "${SUDO[@]}" install -m 0644 -o root -g wheel "$T" "$PLIST" && rm -f "$T" || exit 1
+    "${SUDO[@]}" mkdir -p /usr/local/bin && "${SUDO[@]}" ln -sf "$BIN" /usr/local/bin/devportal
+    "${SUDO[@]}" launchctl load -w "$PLIST" || exit 1
+    echo "service: installed ($BIN), log $LOG_DIR/portal.log" ;;
+  restart)
+    copy_binary
+    "${SUDO[@]}" launchctl unload "$PLIST" && "${SUDO[@]}" launchctl load -w "$PLIST" && echo "service: restarted" ;;
+  uninstall)
+    "${SUDO[@]}" launchctl unload -w "$PLIST" 2>/dev/null
+    "${SUDO[@]}" rm -f "$PLIST" /usr/local/bin/devportal
+    echo "service: removed (data and config stay)" ;;
+  status)
+    [ -f "$PLIST" ] || { echo "not installed"; exit 1; }
+    pgrep -fl "$BIN serve" || echo "installed, not running"
+    tail -3 "$LOG_DIR/portal.log" 2>/dev/null ;;
+  *) echo "usage: tools/service install | restart | uninstall | status" >&2; exit 2 ;;
+esac

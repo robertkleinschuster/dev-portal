@@ -1,0 +1,135 @@
+{{define "head"}}<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-title" content="Portal">
+<title>{{.Title}}</title><style>{{css}}</style></head><body><main>{{end}}
+
+{{define "foot"}}</main></body></html>{{end}}
+
+{{define "icon"}}{{if .Icon}}<img class="icon" src="{{.Icon}}" alt="" width="64" height="64">{{else}}<div class="icon placeholder" aria-hidden="true">{{.Initial}}</div>{{end}}{{end}}
+
+{{define "catalog"}}{{template "head" .}}
+<header class="top">
+  <p class="eyebrow">Entwickler-Portal{{if .Device}} · {{.Device}}{{end}}</p>
+  <h1>Deine Apps</h1>
+  <p class="lead">Selbst gebaute Apps für iPhone und iPad – direkt von diesem Mac, nur in deinem Tailnet.</p>
+</header>
+
+{{if .Just}}<div class="notice ok">Gerät angemeldet ({{short .Just}}). Es erscheint unten unter „Neu angemeldet“, bis es auf dem Mac registriert ist.</div>{{end}}
+
+<section class="apps">
+{{range .Apps}}
+  <article class="card app">
+    <a class="app-head" href="{{.Page}}">
+      {{template "icon" .}}
+      <div class="app-title">
+        <h2>{{.Name}}</h2>
+        <p class="meta">Version {{.Version}} ({{.Build}}){{if .Devices}} · {{.Devices}}{{end}}</p>
+        <p class="meta">{{datetime .Published}}</p>
+      </div>
+      <span class="chev" aria-hidden="true">›</span>
+    </a>
+    {{if .Notes}}<p class="notes">{{deref .Notes}}</p>{{end}}
+    <a class="button" href="{{.Install}}">Installieren</a>
+  </article>
+{{else}}
+  <article class="card empty"><p>Noch keine App veröffentlicht.</p>
+  <p class="meta">Auf dem Mac: <code>devportal publish App.ipa</code></p></article>
+{{end}}
+</section>
+
+{{if .Expiry}}
+<section class="card status{{if lt (days .Expiry) 30}} warn{{end}}">
+  <h3>Entwicklerprofil</h3>
+  <p>Gültig bis <b>{{date .Expiry}}</b>{{if lt (days .Expiry) 60}} – in {{days .Expiry}} Tagen; danach starten die Apps nicht mehr, bis sie neu signiert und installiert sind{{end}}.</p>
+  {{if .CertEnd}}<p class="meta">Signierzertifikat gültig bis {{date .CertEnd}}.</p>{{end}}
+</section>
+{{end}}
+
+<section id="geraete">
+  <h2 class="section">Geräte im Entwicklerprofil</h2>
+  {{if .Devices}}
+  <ul class="card list">
+  {{range .Devices}}
+    <li><div class="row">
+      <span class="badge">{{class .Class}}</span>
+      <div><b>{{.Name}}</b>{{if .Model}}<span class="meta"> · {{.Model}}</span>{{end}}
+        <p class="meta mono">{{short .UDID}}</p>
+        {{if .Missing}}<p class="meta warn-text">Noch nicht in: {{join .Missing}} – neu bauen und veröffentlichen.</p>{{end}}
+      </div></div></li>
+  {{end}}
+  </ul>
+  {{if not .Updated.IsZero}}<p class="meta small">Stand der Geräteliste: {{datetime .Updated}}</p>{{end}}
+  {{else}}
+  <p class="card meta">Noch keine Geräteliste. Auf dem Mac: <code>devportal devices sync</code></p>
+  {{end}}
+
+  {{if .Enrolled}}
+  <h3 class="section">Neu angemeldet</h3>
+  <ul class="card list">
+  {{range .Enrolled}}
+    <li><b>{{if .Tailnet}}{{.Tailnet}}{{else}}Gerät{{end}}</b> <span class="meta">· {{.Product}} · iOS-Build {{.Version}}</span>
+      <p class="meta">Auf dem Mac registrieren:</p>
+      <code class="cmd">devportal devices add {{.UDID}} "{{if .Tailnet}}{{.Tailnet}}{{else}}Name{{end}}"</code></li>
+  {{end}}
+  </ul>
+  {{end}}
+</section>
+
+<section>
+  <h2 class="section">Neues Gerät hinzufügen</h2>
+  <ol class="card steps">
+    <li><b>Anmelden:</b> Auf dem neuen iPhone oder iPad (in Tailscale mit deinem Konto angemeldet) diese Seite in Safari öffnen und
+      <a href="/enroll.mobileconfig">„Gerät anmelden“</a> tippen. Dann Einstellungen → „Profil geladen“ → Installieren.
+      Das Gerät sendet nur seine Kennung (UDID) hierher; es bleibt nichts installiert.</li>
+    <li><b>Registrieren:</b> Auf dem Mac den angezeigten Befehl <code>devportal devices add …</code> ausführen. Er trägt das Gerät
+      bei Apple ein und erneuert die Entwicklerprofile.</li>
+    <li><b>Neu bauen:</b> Die Apps neu bauen und veröffentlichen – erst dann enthalten sie das neue Gerät.</li>
+    <li><b>Installieren:</b> Hier auf „Installieren“ tippen. Beim ersten Mal: Einstellungen → Datenschutz &amp; Sicherheit →
+      <b>Entwicklermodus</b> einschalten, neu starten, „Aktivieren“ bestätigen.</li>
+  </ol>
+  <a class="button secondary" href="/enroll.mobileconfig">Gerät anmelden</a>
+</section>
+<p class="foot">Updates: Eine neue Version installierst du genauso – erneut auf „Installieren“ tippen. Deine Daten in der App bleiben erhalten.</p>
+{{template "foot"}}{{end}}
+
+{{define "app"}}{{template "head" .}}
+<nav><a href="/" class="back">‹ Alle Apps</a></nav>
+{{with .App}}
+<header class="app-hero">
+  {{template "icon" .}}
+  <div><h1>{{.Name}}</h1><p class="meta">Version {{.Version}} ({{.Build}}){{if .Devices}} · {{.Devices}}{{end}}</p></div>
+</header>
+<a class="button" href="{{.Install}}">Installieren</a>
+{{if .Notes}}<section class="card"><h3>Neu in dieser Version</h3><p class="notes">{{deref .Notes}}</p></section>{{end}}
+<section class="card">
+  <dl class="facts">
+    <dt>Veröffentlicht</dt><dd>{{datetime .Published}}</dd>
+    <dt>Größe</dt><dd>{{mb .Size}}</dd>
+    {{if .MinOS}}<dt>Benötigt</dt><dd>iOS {{.MinOS}} oder neuer</dd>{{end}}
+    <dt>Bundle-ID</dt><dd class="mono">{{.Bundle}}</dd>
+    <dt>Profil</dt><dd>{{.Profile.Name}}, gültig bis {{date .Profile.Expires}}</dd>
+    <dt>Geräte</dt><dd>{{len .Profile.Devices}} im Profil</dd>
+  </dl>
+</section>
+{{end}}
+{{with .Previous}}
+<section class="card">
+  <h3>Vorherige Version</h3>
+  <p class="meta">Version {{.Version}} ({{.Build}}), {{datetime .Published}}</p>
+  {{if .Notes}}<p class="notes">{{deref .Notes}}</p>{{end}}
+  <a class="button secondary" href="{{.Install}}">Zurück zu dieser Version</a>
+</section>
+{{end}}
+{{template "foot"}}{{end}}
+
+{{define "refused"}}{{template "head" .}}
+<header class="top"><p class="eyebrow">Entwickler-Portal</p><h1>{{.Title}}</h1></header>
+<p class="card">{{.Reason}}</p>
+{{template "foot"}}{{end}}
+
+{{define "waiting"}}{{template "head" .}}<meta http-equiv="refresh" content="3">
+<header class="top"><p class="eyebrow">Entwickler-Portal</p><h1>Zugang wird geprüft …</h1></header>
+<p class="card">Das Portal fragt Tailscale gerade, welches Gerät du bist. Die Seite lädt gleich von selbst neu.</p>
+{{template "foot"}}{{end}}
