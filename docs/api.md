@@ -20,9 +20,15 @@ simply doesn't check for updates.
 
 `<base>` below is that URL.
 
-## `GET <base>api/apps/<bundle-id>`
+## `GET <base>api/apps/<bundle-id>[?installed=<build>]`
 
 The newest published build of the app.
+
+**`installed`** (optional, added 2026-12): the app's own `CFBundleVersion`. The portal records that the
+asking device (by its Tailscale identity) runs that build, for the catalog's "which device has which
+build" (`GET <base>api/apps` below). The answer is the same with or without it; a value that is no build
+is ignored. iOS lets no app see the other apps on a device, so these reports are the only source - every
+app's update check should send it. Nothing is recorded for a 404, nor for the Mac itself (loopback).
 
 | Status | Body | Meaning |
 |---|---|---|
@@ -62,6 +68,9 @@ HTML pages). **Apps start an update by opening this URL** (`openURL:` with the h
 the front and follows the redirect), not the itms-services link itself: iOS leaves an install that an app
 starts itself "pending" while that app stays in front; from Safari it installs at once.
 
+`GET <base>apps/<bundle-id>/builds/<build>/install` (added 2026-12) does the same for the previous build
+(the `previous` of `GET <base>api/apps`): a rollback on the device; `404` for any other build.
+
 ## Files
 
 - `<base>apps/<bundle-id>/manifest.plist` - the install manifest of the current build.
@@ -72,9 +81,67 @@ starts itself "pending" while that app stays in front; from Safari it installs a
 - `<base>apps/<bundle-id>/builds/<build>/manifest.plist` - the previous build's manifest (rollback on
   the device).
 
-## More (not used by the apps' update checks)
+## Catalog (the Portal app)
 
-- `GET <base>api/apps` - `{"apps": [<the 200 object above>, …]}`, every published app by name.
+### `GET <base>api/apps`
+
+Every published app by name, with what the catalog shows and the builds devices reported:
+
+```json
+{
+  "apps": [
+    {
+      "bundle": "…", "name": "…", "version": "0.1", "build": "12", "notes": "…", "install": "itms-services://…", "page": "https://…",
+      "published": "2026-12-05T20:10:00Z",
+      "size": 1834522,
+      "minOS": "26.0",
+      "families": [1, 2],
+      "icon": "https://apps.…/apps/<bundle>/12.png",
+      "profileExpires": "2027-12-05T10:00:00Z",
+      "previous": {"version": "0.1", "build": "11", "notes": null, "published": "…", "install": "itms-services://…"},
+      "installs": [{"device": "nXXXX", "build": "11", "at": "2026-12-05T21:00:00Z"}]
+    }
+  ],
+  "device": "nXXXX",
+  "devices": [{"id": "nXXXX", "name": "ipad", "os": "iOS", "model": "iPad13,18", "seen": "…"}]
+}
+```
+
+- Each app is the 200 object of `api/apps/<bundle-id>` plus: `published` (when), `size` (bytes of the
+  package), `minOS` (`MinimumOSVersion`, or `null`), `families` (`UIDeviceFamily`: 1 iPhone, 2 iPad; `[]`
+  when the package names none), `icon` (its URL, or `null`), `profileExpires` (when the build's embedded
+  profile ends: the build no longer launches after it), `previous` (the build before - what
+  `devportal rollback` would offer; its `install` link installs it directly - or `null`).
+- `installs`: per device the build its update check last reported (`?installed=`) and when. A device
+  that never reported the app is not listed (it may not have it, or runs a build from before the
+  reports).
+- `devices`: every device that reported anything, keyed by `id` (Tailscale's stable node id; `name` is
+  its current MagicDNS short name, `model` Apple's identifier such as `iPhone13,4` - empty when Tailscale
+  doesn't say). `device` is the asking device's `id`, or `null` when it hasn't reported anything yet.
+- Before 2026-12 this answer was `{"apps": [<the 200 object>, …]}`; everything since is added.
+
+### `GET <base>api/profile`
+
+The development profile the builds are signed with:
+
+```json
+{
+  "expires": "2027-12-05T10:00:00Z",
+  "certExpires": "2027-11-30T09:00:00Z",
+  "updated": "2026-12-05T10:00:00Z",
+  "devices": [{"name": "iPad", "udid": "…", "model": "iPad (10th generation)", "class": "IPAD", "tailnet": null, "apps": ["tools.robs.sofa"]}]
+}
+```
+
+- `expires` / `certExpires`: the earliest end of the current builds' profiles and of their signing
+  certificate (`null` with nothing published). After it the builds no longer launch; publishing new
+  builds (with a renewed profile) is the way out.
+- `devices`: the account's iOS devices as `devportal devices` last read them (`updated`, or `null`),
+  each with the bundle ids whose current build names it (a device missing from an app's list needs a
+  rebuild of that app), and its tailnet name when it enrolled through the portal (`null` otherwise).
+
+## More (not used by the apps)
+
 - `GET <base>` - the catalog page; `GET <base>apps/<bundle-id>` - an app's page.
 - `GET <base>enroll.mobileconfig`, `POST <base>enroll` - device enrollment (README "New device").
 

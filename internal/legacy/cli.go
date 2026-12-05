@@ -61,6 +61,7 @@ type statusJSON struct {
 type nodeJSON struct {
 	ID           string
 	HostName     string
+	OS           string
 	DNSName      string
 	UserID       json.Number
 	TailscaleIPs []string
@@ -100,7 +101,7 @@ func parseStatus(out []byte) (*Snapshot, error) {
 		if name == "" {
 			name = n.HostName
 		}
-		p := access.Peer{Name: name, Login: st.User[n.UserID.String()].LoginName, Tagged: len(n.Tags) > 0, Shared: n.ShareeNode}
+		p := access.Peer{ID: n.ID, Name: name, OS: n.OS, Login: st.User[n.UserID.String()].LoginName, Tagged: len(n.Tags) > 0, Shared: n.ShareeNode}
 		if p.Tagged {
 			p.Login = "" // a tagged device belongs to no person (Tailscale lists it under a pseudo-user)
 		}

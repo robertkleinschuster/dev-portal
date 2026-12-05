@@ -55,7 +55,8 @@ func apiFor(base string, r *store.Release) apiRelease {
 		Install: installLink(manifestURL(base, r, true)), Page: base + "apps/" + r.Bundle}
 }
 
-// GET /api/apps/{bundle}
+// GET /api/apps/{bundle}[?installed=<build>] - with installed, the asking device reports the build it
+// runs (recorded for api/apps' installs; an unusable value is ignored, the answer is the same).
 func (s *Server) apiApp(w http.ResponseWriter, r *http.Request) {
 	cur, _, err := s.store.Get(r.PathValue("bundle"))
 	if errors.Is(err, store.ErrNotPublished) {
@@ -67,34 +68,22 @@ func (s *Server) apiApp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal"})
 		return
 	}
+	s.recordInstalled(r, cur.Bundle)
 	writeJSON(w, http.StatusOK, apiFor(base(r), cur))
 }
 
-// GET /api/apps - every published app.
-func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
-	list, err := s.store.List()
-	if err != nil {
-		log.Printf("api: %v", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal"})
-		return
-	}
-	out := []apiRelease{}
-	for _, rel := range list {
-		out = append(out, apiFor(base(r), rel))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
-}
-
-// GET /apps/{bundle}/install - a redirect to the current build's itms-services link. iOS starts the
-// install at once when Safari follows it; an app opening the itms-services link itself leaves the
-// install "pending" while the app stays in front. The guard already set Cache-Control: no-store.
+// GET /apps/{bundle}/install - a redirect to the current build's itms-services link; and
+// /apps/{bundle}/builds/{build}/install to the previous build's (a rollback). iOS starts the install at
+// once when Safari follows it; an app opening the itms-services link itself leaves the install "pending"
+// while the app stays in front. The guard already set Cache-Control: no-store.
 func (s *Server) install(w http.ResponseWriter, r *http.Request) {
-	rel, _ := s.release(r.PathValue("bundle"), "")
-	if rel == nil || base(r) == "" {
+	build := r.PathValue("build")
+	rel, current := s.release(r.PathValue("bundle"), build)
+	if rel == nil || base(r) == "" || (build != "" && rel.Build != build) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Location", installLink(manifestURL(base(r), rel, true))) // set directly: http.Redirect would clean the URL
+	w.Header().Set("Location", installLink(manifestURL(base(r), rel, current))) // set directly: http.Redirect would clean the URL
 	w.WriteHeader(http.StatusFound)
 }
 

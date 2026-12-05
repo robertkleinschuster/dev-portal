@@ -114,6 +114,9 @@ func (c *Config) NodeStatus() string { return filepath.Join(c.DataDir, "node.jso
 // Moved records when the first device reached the portal through its node.
 func (c *Config) Moved() string { return filepath.Join(c.DataDir, "moved.json") }
 
+// Installs is which build of which app each device reported (package installs).
+func (c *Config) Installs() string { return filepath.Join(c.DataDir, "installs.json") }
+
 // File is a file in ~/.config/dev-portal.
 func File(name string) string {
 	dir, err := Dir()

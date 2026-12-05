@@ -281,8 +281,11 @@ func (n *Node) WhoIs(ctx context.Context, client netip.AddrPort) (access.Peer, a
 	if name == "" {
 		name = nd.ComputedName
 	}
-	p := access.Peer{Name: name, Tagged: nd.IsTagged(),
+	p := access.Peer{ID: string(nd.StableID), Name: name, Tagged: nd.IsTagged(),
 		Shared: nd.Sharer != 0 || (nd.Hostinfo.Valid() && nd.Hostinfo.ShareeNode())}
+	if nd.Hostinfo.Valid() {
+		p.OS, p.Model = nd.Hostinfo.OS(), nd.Hostinfo.DeviceModel()
+	}
 	if !p.Tagged && who.UserProfile != nil {
 		p.Login = who.UserProfile.LoginName
 	}

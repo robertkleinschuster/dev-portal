@@ -20,6 +20,7 @@ import (
 
 	"github.com/robertkleinschuster/dev-portal/internal/access"
 	"github.com/robertkleinschuster/dev-portal/internal/config"
+	"github.com/robertkleinschuster/dev-portal/internal/installs"
 	"github.com/robertkleinschuster/dev-portal/internal/legacy"
 	"github.com/robertkleinschuster/dev-portal/internal/node"
 	"github.com/robertkleinschuster/dev-portal/internal/store"
@@ -34,8 +35,9 @@ const (
 
 // Server is the running portal.
 type Server struct {
-	cfg   *config.Config
-	store store.Store
+	cfg      *config.Config
+	store    store.Store
+	installs *installs.Book // which build each device reported (api/apps/<bundle>?installed=)
 	guard *access.Guard
 	node  *node.Node
 	host  *legacy.Host
@@ -52,8 +54,8 @@ type Server struct {
 
 // New prepares the server from the configuration.
 func New(cfg *config.Config) *Server {
-	s := &Server{cfg: cfg, store: store.Store{Dir: cfg.AppsDir()}, guard: access.New(cfg.DataDir, cfg.Owner),
-		loop: map[netip.Addr]net.Listener{}}
+	s := &Server{cfg: cfg, store: store.Store{Dir: cfg.AppsDir()}, installs: installs.Open(cfg.Installs()),
+		guard: access.New(cfg.DataDir, cfg.Owner), loop: map[netip.Addr]net.Listener{}}
 	var m struct{ At time.Time }
 	if ok, _ := config.ReadJSON(cfg.Moved(), &m); ok {
 		s.moved = true

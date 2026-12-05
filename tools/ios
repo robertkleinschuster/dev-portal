@@ -1,0 +1,181 @@
+#!/bin/bash
+# ios -- the Portal app (ios/, docs/ios.md): build, sign and publish it on this Mac without Xcode, try it
+# on the test iPhone, and run its unit tests on the Mac.
+#
+#   tools/ios build              compile ios/ into build/ios/Portal.app, sign it, pack build/ios/Portal.ipa
+#   tools/ios publish [NOTES]    build, then hand it to the portal (devportal publish)
+#   tools/ios profile            register the App ID and make its development profile (devportal profile create)
+#   tools/ios run [args...]      build, install on the USB-connected test iPhone, launch (args go to the app)
+#   tools/ios shot NAME [args]   launch with args, wait, screenshot to build/ios/shots/NAME.png
+#   tools/ios test               Core/ and DevPortal/ built for this Mac and unit-tested (Tests/)
+#   PORTAL_IOS_BUILD=N tools/ios build|run   the app as build N (an older one, to try an update over it)
+#
+# Needs: clang-22 + ld64.lld (MacPorts), the iOS SDK (PORTAL_IOS_SDK), rcodesign; for run/shot go-ios with
+# MacPorts' usbmuxd; and outside the repo (it is public): the signing key + Apple Development certificate
+# (PORTAL_SIGNING_PEM), the profile (PORTAL_PROFILE, made by `tools/ios profile`), the portal's URL in
+# ~/.config/dev-portal/portal.json (baked in as DevPortalURL), Apple's roots for the developer disk image.
+set -eu
+unset DYLD_INSERT_LIBRARIES   # the Claude shell's AVX shim breaks Go tools (go-ios)
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+IOS=ios
+OUT=build/ios
+SDK="${PORTAL_IOS_SDK:-$HOME/Developer/SDKs/iPhoneOS27.2.sdk}"
+PEM="${PORTAL_SIGNING_PEM:-$HOME/.config/sofa-ios/dev-key.pem}"
+PROFILE="${PORTAL_PROFILE:-$HOME/.config/dev-portal/profiles/devportal-dev.mobileprovision}"
+PORTAL_JSON="${DEV_PORTAL_CONF:-$HOME/.config/dev-portal/portal.json}"
+TLS_ROOTS="${PORTAL_TLS_ROOTS:-$HOME/.config/sofa-ios/tls-roots/bundle.pem}"
+DDI="${PORTAL_IOS_DDI:-$(ls -d "$HOME"/Developer/DeveloperDiskImages-*/DeveloperDiskImages/iOS_DDI/Restore 2>/dev/null | tail -1)}"
+BUNDLE_ID=tools.robs.devportal
+CLANG=/opt/local/bin/clang-mp-22
+LLD=/opt/local/bin/ld64.lld-mp-22
+GOIOS="${PORTAL_GO_IOS:-/opt/local/bin/go-ios}"
+MIN_IOS=15.0   # the SDK's lowest; newer API only where the compiler sees it guarded (-Werror=unguarded-availability-new)
+APP=Portal
+
+die() { echo "ios: $*" >&2; exit 1; }
+need() { [ -e "$1" ] || die "missing $1${2:+ - $2}"; }
+
+profile_plist() { openssl smime -inform der -verify -noverify -in "$PROFILE" 2>/dev/null; }
+plist_get() { python3 -I -c 'import plistlib,sys; d=plistlib.loads(sys.stdin.buffer.read()); print(eval("d"+sys.argv[1]))' "$1"; }
+
+# the portal's base URL from portal.json (local to this Mac, never in the repo); nothing when absent
+portal_url() {
+  [ -f "$PORTAL_JSON" ] || return 0
+  python3 -I -c '
+import json, sys
+from urllib.parse import urlsplit
+u = json.load(open(sys.argv[1])).get("url")
+p = urlsplit(u) if isinstance(u, str) else None
+if not p or p.scheme != "https" or not p.hostname or not u.endswith("/") or p.query or p.fragment:
+    sys.exit("ios: %s: \"url\" must be https://<host>[:port]/ (ending in /)" % sys.argv[1])
+print(u)' "$PORTAL_JSON"
+}
+
+# res/icon.svg as the PNGs iOS asks for (CFBundleIcons; no asset catalog without Xcode)
+icons() {
+  local cache="$OUT/icons" s
+  mkdir -p "$cache"
+  for s in 120 152 167 180; do
+    [ "$cache/icon$s.png" -nt "$IOS/res/icon.svg" ] || /opt/local/bin/rsvg-convert -w $s -h $s "$IOS/res/icon.svg" -o "$cache/icon$s.png"
+  done
+  cp "$cache/icon120.png" "$1/AppIcon60x60@2x.png"; cp "$cache/icon180.png" "$1/AppIcon60x60@3x.png"
+  cp "$cache/icon152.png" "$1/AppIcon76x76@2x~ipad.png"; cp "$cache/icon167.png" "$1/AppIcon83.5x83.5@2x~ipad.png"
+}
+
+build() {
+  need "$SDK" "the iOS SDK"; need "$PEM" "signing key + certificate"; need "$PROFILE" "tools/ios profile"
+  local appid team bundle
+  appid=$(profile_plist | plist_get "['Entitlements']['application-identifier']")
+  team=$(profile_plist | plist_get "['TeamIdentifier'][0]")
+  bundle=${appid#"$team".}
+  [ "$bundle" = "$BUNDLE_ID" ] || die "the profile is for $bundle, not $BUNDLE_ID"
+  local app="$OUT/$APP.app" obj="$OUT/obj"
+  rm -rf "$app"; mkdir -p "$app" "$obj"
+
+  # every .m of the app, one object each, compiled again when it or any header changed
+  local cflags=(--no-default-config -target "arm64-apple-ios$MIN_IOS" -isysroot "$SDK" -fobjc-arc -O2 -g -std=gnu17
+                -Wall -Wextra -Wno-unused-parameter -Werror=objc-method-access -Werror=incompatible-pointer-types
+                -Werror=unguarded-availability-new -Werror=deprecated-declarations)
+  local incs=() objs=() d m o newest
+  for d in $(find "$IOS" -type d ! -path "*/Tests*" ! -path "*/res*"); do incs+=(-I "$d"); done
+  newest=$(find "$IOS" -name '*.h' -print0 | xargs -0 stat -f '%m' | sort -n | tail -1)
+  while IFS= read -r m; do
+    o="$obj/$(echo "${m#$IOS/}" | tr / _).o"
+    if [ ! -e "$o" ] || [ "$m" -nt "$o" ] || [ "$(stat -f '%m' "$o")" -lt "$newest" ]; then
+      "$CLANG" "${cflags[@]}" "${incs[@]}" -c "$m" -o "$o"
+    fi
+    objs+=("$o")
+  done < <(find "$IOS" -name '*.m' ! -path "*/Tests/*" | sort)
+  "$CLANG" --no-default-config -target "arm64-apple-ios$MIN_IOS" -isysroot "$SDK" -fuse-ld=lld --ld-path="$LLD" \
+    -fobjc-arc -dead_strip "${objs[@]}" -o "$app/$APP" \
+    $(sed -n 's/^framework //p' "$IOS/build.conf" | sed 's/^/-framework /')
+
+  # Info.plist: the template with the bundle id, the version, the build (commits) and the portal
+  local version build portal
+  version=$(sed -n 's/^version //p' "$IOS/build.conf")
+  build=${PORTAL_IOS_BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}
+  sed -e "s/__BUNDLE_ID__/$bundle/" -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build/" -e "s/__MIN_IOS__/$MIN_IOS/" \
+    "$IOS/Info.plist" > "$OUT/Info.plist"
+  portal=$(portal_url) || exit 1
+  if [ -n "$portal" ]; then plutil -insert DevPortalURL -string "$portal" "$OUT/Info.plist"
+  else echo "ios: no portal configured ($PORTAL_JSON) - the app will have nothing to show"; fi
+  plutil -lint "$OUT/Info.plist" >/dev/null || die "Info.plist"
+  plutil -convert binary1 -o "$app/Info.plist" "$OUT/Info.plist"
+  icons "$app"
+
+  # entitlements: exactly what the profile grants
+  cp "$PROFILE" "$app/embedded.mobileprovision"
+  cat > "$OUT/entitlements.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>application-identifier</key><string>$appid</string>
+  <key>com.apple.developer.team-identifier</key><string>$team</string>
+  <key>get-task-allow</key><true/>
+  <key>keychain-access-groups</key><array><string>$appid</string></array>
+</dict></plist>
+EOF
+  rcodesign sign --pem-file "$PEM" -e "$OUT/entitlements.plist" "$app" >"$OUT/sign.log" 2>&1 || { cat "$OUT/sign.log"; die "signing failed"; }
+  (cd "$OUT" && rm -rf Payload "$APP.ipa" && mkdir Payload && cp -R "$APP.app" Payload/ && zip -qr "$APP.ipa" Payload && rm -rf Payload)
+  echo "ios: $OUT/$APP.ipa ($bundle $version ($build), $(du -h "$OUT/$APP.ipa" | cut -f1))${portal:+, portal $portal}"
+}
+
+profile() {
+  mkdir -p "$(dirname "$PROFILE")"
+  devportal profile create "$BUNDLE_ID" --name "Portal Development" --app-name "Portal" --out "$PROFILE"
+}
+
+# --- the test iPhone (USB): developer tunnel, disk image, install, launch, screenshot ---
+goios() { SSL_CERT_FILE="$TLS_ROOTS" "$GOIOS" "$@" 2>&1 | grep -v '"agent is not running\|no udid specified'; }
+device_ready() {
+  need "$GOIOS" "port go-ios"
+  if ! "$GOIOS" tunnel ls 2>/dev/null | grep -q '"udid"'; then
+    nohup "$GOIOS" tunnel start --userspace >"$OUT/tunnel.log" 2>&1 &
+    local i; for i in $(seq 1 30); do "$GOIOS" tunnel ls 2>/dev/null | grep -q '"udid"' && break; sleep 1; done
+    "$GOIOS" tunnel ls 2>/dev/null | grep -q '"udid"' || die "no developer tunnel to the iPhone (see $OUT/tunnel.log)"
+  fi
+  if "$GOIOS" image list 2>&1 | grep -q '"msg":"none"'; then
+    [ -n "$DDI" ] || die "no developer disk image"
+    goios image mount --path="$DDI" | grep -q 'success mounting image' || die "mounting the developer disk image failed"
+  fi
+}
+install_app() { goios install --path="$OUT/$APP.ipa" | grep -qi 'installation successful\|"msg":"Installed\|done' || die "install failed"; }
+launch() {
+  local a=() x; for x in "$@"; do a+=(--arg="$x"); done
+  goios launch "$BUNDLE_ID" --kill-existing ${a[@]+"${a[@]}"} | grep -q 'Process launched' || die "launch failed"
+}
+
+# Core/ and DevPortal/ are Foundation only: built for this Mac and tested against recorded answers
+unit_tests() {
+  local bin="$OUT/core-tests" dir="$OUT/core-obj" m objs=()
+  mkdir -p "$dir"
+  for m in "$IOS"/Core/*.m "$IOS"/DevPortal/*.m "$IOS"/Tests/*.m; do
+    "$CLANG" -fobjc-arc -O1 -g -Wall -Wextra -Wno-unused-parameter -I "$IOS/Core" -I "$IOS/DevPortal" -c "$m" -o "$dir/$(basename "$m" .m).o"
+    objs+=("$dir/$(basename "$m" .m).o")
+  done
+  "$CLANG" "${objs[@]}" -framework Foundation -o "$bin"
+  local expiry=
+  [ -f "$PROFILE" ] && expiry=$(profile_plist | python3 -I -c 'import calendar,plistlib,sys; print(calendar.timegm(plistlib.loads(sys.stdin.buffer.read())["ExpirationDate"].timetuple()))')
+  if [ -n "$expiry" ]; then PORTAL_PROFILE="$PROFILE" PORTAL_PROFILE_EXPIRY="$expiry" "$bin"; else "$bin"; fi
+}
+
+cmd="${1:-build}"; shift || true
+mkdir -p "$OUT"
+case "$cmd" in
+  build) build ;;
+  publish)
+    build
+    notes="${1:-}"
+    if [ -n "$notes" ]; then devportal publish "$OUT/$APP.ipa" --notes "$notes"; else devportal publish "$OUT/$APP.ipa"; fi ;;
+  profile) profile ;;
+  run) build; device_ready; install_app; launch "$@"; echo "ios: launched" ;;
+  shot)
+    name="${1:?shot NAME}"; shift
+    device_ready; launch "$@"; sleep "${PORTAL_IOS_SETTLE:-4}"
+    mkdir -p "$OUT/shots"; goios screenshot --output="$OUT/shots/$name.png" >/dev/null
+    echo "ios: $OUT/shots/$name.png" ;;
+  test) unit_tests ;;
+  *) die "unknown command $cmd" ;;
+esac

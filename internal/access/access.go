@@ -29,7 +29,10 @@ const (
 
 // Peer is a device as Tailscale names it.
 type Peer struct {
+	ID     string // Tailscale's stable node id ("" when the source doesn't say)
 	Name   string // MagicDNS short name
+	OS     string // Tailscale's name of its OS ("iOS", "macOS", ...; "" when unknown)
+	Model  string // the device's model identifier ("iPhone13,4"; "" when the source doesn't say)
 	Login  string // its owner's login ("" for a tagged device)
 	Tagged bool   // belongs to no person
 	Shared bool   // shared in from, or connecting from, another tailnet

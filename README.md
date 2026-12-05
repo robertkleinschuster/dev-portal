@@ -132,12 +132,21 @@ Local files - none of them belong in a repository:
 - Its build reads `portal.json` and sets `DevPortalURL` in `Info.plist` (docs/api.md), signs with a
   development profile that names the devices (`devportal profile create`), and ends with
   `devportal publish <the .ipa>`.
-- Its update check: `GET <DevPortalURL>api/apps/<bundle-id>` at launch and when it comes to the front;
-  when `build` differs, offer `install`. No portal reachable means no update - silently.
+- Its update check: `GET <DevPortalURL>api/apps/<bundle-id>?installed=<its CFBundleVersion>` at launch and when it
+  comes to the front; when `build` differs, offer `<page>/install`. No portal reachable means no update - silently.
+  `installed` lets the portal show which device runs which build (the Portal app, `GET api/apps`).
+- The shared client for this is `ios/DevPortal/` here (Foundation only): copy it.
+
+## The Portal app
+
+`ios/` is the portal's own iOS/iPadOS app (catalog, installs and updates, which device runs which build,
+the profile's devices and expiry, notifications about new builds). See [docs/ios.md](docs/ios.md);
+`tools/ios publish` publishes it to the portal itself.
 
 ## Layout
 
-`cmd/devportal` the command; `internal/`: `server` (listeners, routes, pages, enrollment), `node`
+`cmd/devportal` the command; `ios/` the Portal app (docs/ios.md), `tools/ios` its build; `internal/`: `installs`
+(which build each device reported), `server` (listeners, routes, pages, enrollment), `node`
 (the tsnet node: login, status, WhoIs, certificate), `access` (identity decisions), `legacy` (the old
 address through the host's CLI, until it is dropped), `store` (published builds), `ipa`, `profile` (CMS
 envelope), `plist` (binary and XML), `asc` (App Store Connect API), `devices`, `config`, `web`

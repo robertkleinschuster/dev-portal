@@ -63,6 +63,23 @@ func TestInstallOfAnUnpublishedAppIsNotFound(t *testing.T) {
 	}
 }
 
+func TestThePreviousBuildsInstallRedirectsToItsManifest(t *testing.T) {
+	s, _ := testServer(t)
+	dir := filepath.Join(s.store.Dir, "org.example.app")
+	prev := `{"bundle":"org.example.app","name":"Example","version":"0.9","build":"6","notes":null}`
+	if err := os.WriteFile(filepath.Join(dir, "previous.json"), []byte(prev), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := do(s, http.MethodGet, "/apps/org.example.app/builds/6/install")
+	want := "itms-services://?action=download-manifest&url=https%3A%2F%2Fapps.example.ts.net%2Fapps%2Forg.example.app%2Fbuilds%2F6%2Fmanifest.plist"
+	if w.Code != http.StatusFound || w.Header().Get("Location") != want {
+		t.Fatalf("got %d %q, want 302 %q", w.Code, w.Header().Get("Location"), want)
+	}
+	if w := do(s, http.MethodGet, "/apps/org.example.app/builds/5/install"); w.Code != http.StatusNotFound {
+		t.Fatalf("an unknown build: %d", w.Code)
+	}
+}
+
 func TestThePackageAnswersHeadWithItsLength(t *testing.T) {
 	s, pkg := testServer(t)
 	w := do(s, http.MethodHead, "/apps/org.example.app/7.ipa")
