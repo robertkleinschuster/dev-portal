@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/robertkleinschuster/dev-portal/internal/access"
+	"github.com/robertkleinschuster/dev-portal/internal/config"
 	"github.com/robertkleinschuster/dev-portal/internal/store"
 )
 
@@ -128,5 +129,36 @@ func TestPlainHTTPRedirectsToTheNode(t *testing.T) {
 	s.redirectPlain(w, httptest.NewRequest(http.MethodGet, "http://apps/", nil))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no node yet: %d", w.Code)
+	}
+}
+
+func TestOtherIOSBrowsersInstallThroughSafari(t *testing.T) {
+	const (
+		safari  = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+		firefox = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15"
+		chrome  = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1"
+		mac     = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Firefox/133.0 FxiOS/1"
+	)
+	if notSafari(safari) || !notSafari(firefox) || !notSafari(chrome) || notSafari(mac) {
+		t.Fatal("user agents")
+	}
+	t.Setenv("HOME", t.TempDir()) // the catalog reads devices.json from there
+	s, _ := testServer(t)
+	s.cfg = &config.Config{DataDir: t.TempDir()}
+	page := func(ua, path string) string {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("User-Agent", ua)
+		s.mux().ServeHTTP(w, withBase(r, access.Decision{Verdict: access.Allowed}, testBase))
+		return w.Body.String()
+	}
+	const viaSafari = `href="x-safari-https://apps.example.ts.net/apps/org.example.app/install"`
+	for _, p := range []string{"/", "/apps/org.example.app"} {
+		if b := page(firefox, p); !strings.Contains(b, viaSafari) || !strings.Contains(b, "nur in Safari") || strings.Contains(b, "itms-services") {
+			t.Errorf("%s in Firefox: %s", p, b)
+		}
+		if b := page(safari, p); strings.Contains(b, "x-safari-https") || !strings.Contains(b, "itms-services://") {
+			t.Errorf("%s in Safari", p)
+		}
 	}
 }

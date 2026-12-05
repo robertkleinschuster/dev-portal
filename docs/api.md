@@ -68,6 +68,16 @@ HTML pages). **Apps start an update by opening this URL** (`openURL:` with the h
 the front and follows the redirect), not the itms-services link itself: iOS leaves an install that an app
 starts itself "pending" while that app stays in front; from Safari it installs at once.
 
+**Open it in Safari** (2026-12): with another default browser (Firefox, Chrome), `openURL:` of the https URL
+opens that browser, which doesn't hand the redirect's itms-services link to iOS's installer. Apps open
+`x-safari-https://<host>[:port]<path>` (the same URL with the scheme replaced; iOS 17+ always opens Safari),
+then - when that can't be opened (older iOS) - the https URL, then the `install` link. The shared client
+`ios/DevPortal` (`DPRelease installURLs`, `DPOpenInOrder`) does exactly that. The portal's own pages do the
+same for iOS browsers that name themselves in the user agent (`FxiOS`, `CriOS`, `EdgiOS`, `OPiOS`, `OPT`):
+their "Installieren" is the `x-safari-https://` link of the install page, with a hint. No feature tells
+whether a browser passes itms-services on, so the user agent is the only signal; a browser that sends
+Safari's exact user agent gets the itms link.
+
 `GET <base>apps/<bundle-id>/builds/<build>/install` (added 2026-12) does the same for the previous build
 (the `previous` of `GET <base>api/apps`): a rollback on the device; `404` for any other build.
 

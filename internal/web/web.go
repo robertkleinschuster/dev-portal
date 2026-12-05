@@ -24,6 +24,8 @@ var berlin = func() *time.Location {
 }()
 
 var funcs = template.FuncMap{
+	// two values for a sub-template: the page's data and one app ({{template "install" (pair $ .)}})
+	"pair": func(page, app any) map[string]any { return map[string]any{"Page": page, "App": app} },
 	// 5. Dezember 2027
 	"date": func(t time.Time) string {
 		if t.IsZero() {

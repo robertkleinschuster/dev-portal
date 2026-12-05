@@ -31,7 +31,7 @@
       <span class="chev" aria-hidden="true">›</span>
     </a>
     {{if .Notes}}<p class="notes">{{deref .Notes}}</p>{{end}}
-    <a class="button" href="{{.Install}}">Installieren</a>
+    {{template "install" (pair $ .)}}
   </article>
 {{else}}
   <article class="card empty"><p>Noch keine App veröffentlicht.</p>
@@ -101,7 +101,7 @@
   {{template "icon" .}}
   <div><h1>{{.Name}}</h1><p class="meta">Version {{.Version}} ({{.Build}}){{if .Devices}} · {{.Devices}}{{end}}</p></div>
 </header>
-<a class="button" href="{{.Install}}">Installieren</a>
+{{template "install" (pair $ .)}}
 {{if .Notes}}<section class="card"><h3>Neu in dieser Version</h3><p class="notes">{{deref .Notes}}</p></section>{{end}}
 <section class="card">
   <dl class="facts">
@@ -119,10 +119,16 @@
   <h3>Vorherige Version</h3>
   <p class="meta">Version {{.Version}} ({{.Build}}), {{datetime .Published}}</p>
   {{if .Notes}}<p class="notes">{{deref .Notes}}</p>{{end}}
-  <a class="button secondary" href="{{.Install}}">Zurück zu dieser Version</a>
+  {{if $.NotSafari}}<a class="button secondary" href="{{.Safari}}">In Safari zurück zu dieser Version</a>
+  <p class="hint">Installieren funktioniert nur in Safari – öffnet Safari.</p>
+  {{else}}<a class="button secondary" href="{{.Install}}">Zurück zu dieser Version</a>{{end}}
 </section>
 {{end}}
 {{template "foot"}}{{end}}
+
+{{define "install"}}{{if .Page.NotSafari}}<a class="button" href="{{.App.Safari}}">In Safari installieren</a>
+<p class="hint">Installieren funktioniert nur in Safari – öffnet Safari.</p>
+{{else}}<a class="button" href="{{.App.Install}}">Installieren</a>{{end}}{{end}}
 
 {{define "refused"}}{{template "head" .}}
 <header class="top"><p class="eyebrow">Entwickler-Portal</p><h1>{{.Title}}</h1></header>

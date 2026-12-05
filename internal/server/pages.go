@@ -19,6 +19,7 @@ import (
 type appView struct {
 	*store.Release
 	Install template.URL // itms-services: html/template would refuse the scheme as a plain string
+	Safari  template.URL // x-safari-https:// of its install page (for browsers that don't hand itms-services on)
 	Page    string
 	Icon    string // "" = none: the page draws the initial
 	Initial string
@@ -45,6 +46,9 @@ type pageData struct {
 	Expiry   time.Time
 	CertEnd  time.Time
 	Base     string
+	// NotSafari: the page is viewed in another browser on iOS (Firefox, Chrome, Edge, Opera): those don't
+	// hand the itms-services link to iOS's installer, so "Installieren" opens the install page in Safari
+	NotSafari bool
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, page string, d pageData) {
@@ -61,7 +65,8 @@ func (s *Server) render(w http.ResponseWriter, status int, page string, d pageDa
 
 func view(base string, r *store.Release, current bool) appView {
 	// the link is built here from a validated bundle id and build, not from client input
-	v := appView{Release: r, Install: template.URL(installLink(manifestURL(base, r, current))), Page: "/apps/" + r.Bundle}
+	v := appView{Release: r, Install: template.URL(installLink(manifestURL(base, r, current))), Page: "/apps/" + r.Bundle,
+		Safari: template.URL(safariLink(base, r, current))}
 	if r.HasIcon {
 		v.Icon = "/apps/" + r.Bundle + "/" + r.Build + ".png"
 	}
@@ -83,8 +88,39 @@ func view(base string, r *store.Release, current bool) appView {
 	return v
 }
 
+// safariLink is the release's install page as x-safari-https:// (iOS 17+: always Safari, whatever the
+// default browser); "" without a base.
+func safariLink(base string, r *store.Release, current bool) string {
+	rest, ok := strings.CutPrefix(base, "https://")
+	if !ok {
+		return ""
+	}
+	path := "apps/" + r.Bundle + "/install"
+	if !current {
+		path = "apps/" + r.Bundle + "/builds/" + r.Build + "/install"
+	}
+	return "x-safari-https://" + rest + path
+}
+
+// iOS browsers that aren't Safari name themselves in the user agent - there is no feature to detect
+// whether a browser hands itms-services to iOS's installer, so the documented tokens are the only signal
+// (a browser with Safari's exact user agent, e.g. Brave, can't be told apart: it gets the itms link).
+var otherIOSBrowsers = []string{"FxiOS/", "CriOS/", "EdgiOS/", "OPiOS/", "OPT/"}
+
+func notSafari(ua string) bool {
+	if !strings.Contains(ua, "iPhone") && !strings.Contains(ua, "iPad") && !strings.Contains(ua, "iPod") {
+		return false
+	}
+	for _, t := range otherIOSBrowsers {
+		if strings.Contains(ua, t) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) pageBase(r *http.Request) pageData {
-	d := pageData{Base: base(r)}
+	d := pageData{Base: base(r), NotSafari: notSafari(r.UserAgent())}
 	if p := decision(r).Peer; p != nil {
 		d.Device = p.Name
 	}

@@ -53,7 +53,7 @@ static DPRelease *OwnUpdate(void) {
                           r.notes.length ? [@" " stringByAppendingString:r.notes] : @""];
         [cell showSymbol:@"arrow.down.app.fill" tint:PTTheme.accent title:@"Neue Version des Portals" text:text
                  primary:@"Aktualisieren" secondary:@"Später"];
-        cell.onPrimary = ^{ if (r) [UIApplication.sharedApplication openURL:r.installURL options:@{} completionHandler:nil]; };
+        cell.onPrimary = ^{ if (r) [PTInstaller.shared installRelease:r]; };
         cell.onSecondary = ^{ [Notice() dismiss:DPNoticeUpdate release:r now:[NSDate date]]; [me reloadCards]; };
     } else if ([card isEqualToString:kExpiry]) {
         NSDate *e = OwnExpiry();

@@ -1,6 +1,9 @@
 // PTInstaller - installing through the portal. An install opens the app's https install page
 // (<page>/install, docs/api.md): Safari comes to the front, follows the 302 to iOS's installer and asks.
-// Never the itms-services link itself: opened from inside a foreground app, iOS leaves the install
+// Opened as x-safari-https:// (DPSafariURL) so it is Safari whatever the default browser - Firefox or
+// Chrome don't hand the redirect to iOS's installer; then the plain https page, then the itms-services
+// link, each only when the one before couldn't be opened (DPOpenInOrder).
+// Never the itms-services link first: opened from inside a foreground app, iOS leaves the install
 // "pending" for as long as that app stays in front (measured on an iPhone, 2026-12).
 //
 // "Alle aktualisieren" is a queue: iOS asks for every app on its own and takes the viewer to Safari each
@@ -17,6 +20,8 @@ extern NSString *const PTInstallerChanged;
 + (instancetype)shared;
 // the current build of `app`
 - (void)install:(PTApp *)app;
+// a release's install (the Portal's own update notice)
+- (void)installRelease:(DPRelease *)release;
 // its previous build (a rollback): <page>/builds/<build>/install, or the build's itms-services link from
 // a portal without that page
 - (void)installPrevious:(PTApp *)app;

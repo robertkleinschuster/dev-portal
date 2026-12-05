@@ -19,27 +19,39 @@ static const NSTimeInterval kNextAfter = 1.5;
     return i;
 }
 
-- (void)open:(NSURL *)url name:(NSString *)name {
-    NSLog(@"portal: install %@: %@", name, url);
-    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL success) {
-        if (!success) NSLog(@"portal: install %@: iOS did not open %@", name, url);
-    }];
+- (void)open:(NSArray *)urls name:(NSString *)name {
+    DPOpenInOrder(urls, ^(NSURL *url, void (^opened)(BOOL)) {
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL ok) {
+            NSLog(@"portal: install %@: %@ %@", name, ok ? @"opened" : @"could not open", url);
+            opened(ok);
+        }];
+    }, ^(NSURL *opened) {
+        if (!opened) NSLog(@"portal: install %@: nothing could be opened", name);
+    });
 }
 
 - (void)install:(PTApp *)app {
-    [self open:app.current.installURL name:app.current.name];
+    [self installRelease:app.current];
+}
+
+- (void)installRelease:(DPRelease *)release {
+    [self open:release.installURLs name:release.name];
 }
 
 - (void)installPrevious:(PTApp *)app {
     PTPrevious *p = app.previous;
     if (!p) return;
-    NSURL *url = p.install;
-    if (app.current.page) {   // the https page, so Safari is in front (see the header)
+    NSMutableArray *urls = [NSMutableArray array];
+    if (app.current.page) {   // the https page in Safari (see the header), then the plain page
         NSString *s = app.current.page.absoluteString;
         if ([s hasSuffix:@"/"]) s = [s substringToIndex:s.length - 1];
-        url = [NSURL URLWithString:[s stringByAppendingFormat:@"/builds/%@/install", p.build]] ?: url;
+        NSURL *page = [NSURL URLWithString:[s stringByAppendingFormat:@"/builds/%@/install", p.build]];
+        NSURL *safari = DPSafariURL(page);
+        if (safari) [urls addObject:safari];
+        if (page) [urls addObject:page];
     }
-    [self open:url name:[app.current.name stringByAppendingFormat:@" %@", p.build]];
+    [urls addObject:p.install];
+    [self open:urls name:[app.current.name stringByAppendingFormat:@" %@", p.build]];
 }
 
 - (void)installAll:(NSArray *)apps {

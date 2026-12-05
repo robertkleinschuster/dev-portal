@@ -46,5 +46,6 @@ nav{margin:0 0 12px}.back{color:var(--accent);text-decoration:none;font-size:17p
 .facts{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:0}
 .facts dt{color:var(--muted)}.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .empty{text-align:center}
+.hint{color:var(--muted);font-size:14px;text-align:center;margin:8px 0 0}
 .foot{color:var(--muted);font-size:14px;text-align:center;margin:28px 8px 0}
 a{color:var(--accent)}
