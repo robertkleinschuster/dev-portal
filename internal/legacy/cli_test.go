@@ -1,4 +1,4 @@
-package tailnet
+package legacy
 
 import (
 	"net/netip"
@@ -35,14 +35,5 @@ func TestParseStatus(t *testing.T) {
 	}
 	if !s.Peers[netip.MustParseAddr("100.64.0.4")].Shared {
 		t.Fatal("shared device not marked")
-	}
-}
-
-func TestIsTailnet(t *testing.T) {
-	for addr, want := range map[string]bool{"100.64.0.1": true, "100.127.255.255": true, "100.128.0.1": false,
-		"192.168.1.2": false, "fd7a:115c:a1e0::5": true, "::ffff:100.70.1.1": true, "fe80::1": false} {
-		if got := IsTailnet(netip.MustParseAddr(addr)); got != want {
-			t.Errorf("%s: %v", addr, got)
-		}
 	}
 }

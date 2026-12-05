@@ -8,11 +8,13 @@ additively (new fields, new routes); never rename, remove or retype what is here
 At build time, each app's local build reads `~/.config/dev-portal/portal.json`:
 
 ```json
-{"url": "https://<the Mac's full MagicDNS name>:8443/"}
+{"url": "https://apps.<tailnet>.ts.net/"}
 ```
 
 and writes the value into the app's `Info.plist` as **`DevPortalURL`** (a string, always ending in
-`/`). The portal writes `portal.json` itself once it knows its name. The file is local - never
+`/`). The portal writes `portal.json` itself: its own Tailscale node's full MagicDNS name (README "The
+portal's node"). Builds made before the node carry the old `https://<the Mac's full MagicDNS name>:8443/`;
+the contract is the same at both, see "Two addresses" below. The file is local - never
 commit it, nor the URL (the repos are public). An app built without it has no `DevPortalURL` and
 simply doesn't check for updates.
 
@@ -39,7 +41,7 @@ The newest published build of the app.
   "build": "12",
   "notes": "Neu: …",
   "install": "itms-services://?action=download-manifest&url=https%3A%2F%2F…%2Fapps%2Ftools.robs.xournalstudio%2Fmanifest.plist",
-  "page": "https://…:8443/apps/tools.robs.xournalstudio"
+  "page": "https://apps.…/apps/tools.robs.xournalstudio"
 }
 ```
 
@@ -78,8 +80,21 @@ starts itself "pending" while that app stays in front; from Safari it installs a
 
 ## Access
 
-Every route, pages included: only from this Mac's tailnet addresses (and loopback), and only for the
-owner's own devices - untagged, not shared in from another tailnet - by their Tailscale identity
-(`tailscale status --json`, the same model as Sofa). A snapshot answers for 5 minutes; an address it
-lacks makes the portal ask Tailscale again (at most every 10 s). Plain HTTP on the port is redirected
-to HTTPS.
+Every route, pages included: only over the tailnet (and loopback on the Mac), and only for the owner's
+own devices - untagged, not shared in from another tailnet - by their Tailscale identity (the portal's
+node asks Tailscale who is behind each connection; the same model as Sofa). A device Tailscale can't
+place yet gets 503 `not_ready`. Plain HTTP (port 80) is redirected to HTTPS.
+
+## Two addresses (during the move)
+
+At the old address `https://<the Mac's name>:8443/` every route keeps answering as above; the portal's
+identity check there uses the Mac's own Tailscale (`tailscale status --json`, refreshed at most every
+10 s for an address it doesn't know). Once a device has reached the portal through its node:
+
+- the links in answers at the old address (`install`, `page`, manifests) name the node;
+- `GET <old>` and `GET <old>apps/<bundle-id>` (pages for people) answer `308` to the same path at the
+  node; the API, `install`, manifests, packages and enrollment do **not** redirect, so an update check
+  never depends on a client following a redirect.
+
+The old address goes away once no installed build names it any more (README "Moving from the old
+address").

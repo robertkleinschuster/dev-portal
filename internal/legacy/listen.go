@@ -1,4 +1,4 @@
-package server
+package legacy
 
 import (
 	"bufio"
@@ -11,32 +11,27 @@ import (
 	"net/netip"
 	"sync"
 
-	"github.com/robertkleinschuster/dev-portal/internal/tailnet"
+	"github.com/robertkleinschuster/dev-portal/internal/access"
 )
 
-// listeners keeps one listening socket per wanted address: loopback always, and this Mac's tailnet
-// addresses as the latest snapshot names them. An address that isn't there yet (Tailscale still
+// listeners keeps one listening socket per tailnet address of this Mac, as the latest snapshot names
+// them. An address that isn't there yet (Tailscale still
 // starting after a boot) is tried again at the next tick; one that went away is closed.
 type listeners struct {
-	s      *Server
+	h      *Host
 	mu     sync.Mutex
 	active map[netip.Addr]net.Listener
 	failed map[netip.Addr]string // the last error per address: logged once, not every minute
 }
 
-func newListeners(s *Server) *listeners {
-	return &listeners{s: s, active: map[netip.Addr]net.Listener{}, failed: map[netip.Addr]string{}}
+func newListeners(h *Host) *listeners {
+	return &listeners{h: h, active: map[netip.Addr]net.Listener{}, failed: map[netip.Addr]string{}}
 }
-
-var loopback = []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("::1")}
 
 func (l *listeners) reconcile(tailnetIPs []netip.Addr) {
 	want := map[netip.Addr]bool{}
-	for _, a := range loopback {
-		want[a] = true
-	}
 	for _, a := range tailnetIPs {
-		if tailnet.IsTailnet(a) { // never the guest network: only what Tailscale assigned
+		if access.IsTailnet(a) { // never the guest network: only what Tailscale assigned
 			want[a] = true
 		}
 	}
@@ -46,14 +41,14 @@ func (l *listeners) reconcile(tailnetIPs []netip.Addr) {
 		if !want[a] {
 			ln.Close()
 			delete(l.active, a)
-			log.Printf("listen: closed %s", tailnet.HostPort(a, l.s.cfg.Port))
+			log.Printf("listen: closed %s", hostPort(a, l.h.port))
 		}
 	}
 	for a := range want {
 		if l.active[a] != nil {
 			continue
 		}
-		addr := tailnet.HostPort(a, l.s.cfg.Port)
+		addr := hostPort(a, l.h.port)
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			if l.failed[a] != err.Error() {
@@ -70,7 +65,7 @@ func (l *listeners) reconcile(tailnetIPs []netip.Addr) {
 }
 
 func (l *listeners) serve(ln net.Listener) {
-	err := l.s.http.Serve(&sniffing{Listener: ln, s: l.s})
+	err := l.h.http.Serve(&sniffing{Listener: ln, h: l.h})
 	if err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("serve %s: %v", ln.Addr(), err)
 	}
@@ -86,11 +81,11 @@ func (l *listeners) closeAll() {
 }
 
 // sniffing hands TLS connections on as TLS and answers plain HTTP on the same port with a redirect to
-// the HTTPS address (typing "<mac>:8443" in Safari asks over HTTP first). Peers outside the tailnet and
-// loopback are dropped before a byte is read.
+// the HTTPS address (typing "<mac>:8443" in Safari asks over HTTP first). Peers outside the tailnet are
+// dropped before a byte is read.
 type sniffing struct {
 	net.Listener
-	s *Server
+	h *Host
 }
 
 func (l *sniffing) Accept() (net.Conn, error) {
@@ -100,11 +95,11 @@ func (l *sniffing) Accept() (net.Conn, error) {
 			return nil, err
 		}
 		ap, err := netip.ParseAddrPort(c.RemoteAddr().String())
-		if err != nil || !(ap.Addr().Unmap().IsLoopback() || tailnet.IsTailnet(ap.Addr())) {
+		if err != nil || !access.IsTailnet(ap.Addr()) {
 			c.Close()
 			continue
 		}
-		return &peekConn{Conn: c, r: bufio.NewReader(c), s: l.s, tlsConfig: l.s.http.TLSConfig}, nil
+		return &peekConn{Conn: c, r: bufio.NewReader(c), h: l.h, tlsConfig: l.h.http.TLSConfig}, nil
 	}
 }
 
@@ -112,7 +107,7 @@ func (l *sniffing) Accept() (net.Conn, error) {
 type peekConn struct {
 	net.Conn
 	r         *bufio.Reader
-	s         *Server
+	h         *Host
 	tlsConfig *tls.Config
 	once      sync.Once
 	conn      net.Conn // the TLS side, once known
@@ -163,14 +158,14 @@ func (c *peekConn) ConnectionState() tls.ConnectionState {
 	return tls.ConnectionState{}
 }
 
-// redirect answers one plain HTTP request with 308 to the same path over HTTPS, then closes.
+// redirect answers one plain HTTP request with 308 to the same path at the portal's base, then closes.
 func (c *peekConn) redirect() {
 	defer c.Conn.Close()
 	req, err := http.ReadRequest(c.r)
 	if err != nil {
 		return
 	}
-	base := c.s.Base()
+	base := c.h.redirect()
 	if base == "" {
 		fmt.Fprintf(c.Conn, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 		return

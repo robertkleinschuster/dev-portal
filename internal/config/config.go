@@ -2,10 +2,11 @@
 // the repo is public; names of the tailnet, devices and keys live only on this Mac.
 //
 //	~/.config/dev-portal/config.json     settings (optional, every field has a default)
-//	~/.config/dev-portal/portal.json     {"url": "https://<MagicDNS name>:<port>/"} for the apps' builds
+//	~/.config/dev-portal/authkey         a Tailscale auth key for the portal's node (removed once it is in)
+//	~/.config/dev-portal/portal.json     {"url": "https://<the node's MagicDNS name>/"} for the apps' builds
 //	~/.config/dev-portal/devices.json    the developer account's devices (written by `devportal devices`)
 //	~/.config/dev-portal/profiles.json   the development profiles `devportal profile` manages
-//	~/Library/Application Support/DevPortal/   published builds (apps/), TLS certificate (tls/), owner
+//	~/Library/Application Support/DevPortal/   published builds (apps/), the node's state (tsnet/), owner
 package config
 
 import (
@@ -20,12 +21,14 @@ import (
 
 // Config is config.json.
 type Config struct {
-	Port        int    `json:"port"`        // default 8443
-	DataDir     string `json:"dataDir"`     // default ~/Library/Application Support/DevPortal
-	Owner       string `json:"owner"`       // Tailscale login admitted; default: the tailnet's only person
-	ASCKey      string `json:"ascKey"`      // App Store Connect API key (issuer_id, key_id, private_key)
-	SigningCert string `json:"signingCert"` // PEM with the Apple Development certificate builds are signed with
-	Tailscale   string `json:"tailscale"`   // the CLI; default /opt/local/bin/tailscale
+	NodeName    string   `json:"nodeName"`    // the portal's Tailscale node; default "apps"
+	NodeTags    []string `json:"nodeTags"`    // its tags; default ["tag:devportal"]
+	Port        int      `json:"port"`        // loopback, and the old address on the Mac's own tailnet addresses; default 8443
+	DataDir     string   `json:"dataDir"`     // default ~/Library/Application Support/DevPortal
+	Owner       string   `json:"owner"`       // Tailscale login admitted; default: the tailnet's only person
+	ASCKey      string   `json:"ascKey"`      // App Store Connect API key (issuer_id, key_id, private_key)
+	SigningCert string   `json:"signingCert"` // PEM with the Apple Development certificate builds are signed with
+	Tailscale   string   `json:"tailscale"`   // the host's CLI, for the old address only; default /opt/local/bin/tailscale
 }
 
 // Home is $HOME (the LaunchDaemon sets it: a daemon has no login environment).
@@ -71,6 +74,12 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("config.json: %w", err)
 		}
 	}
+	if c.NodeName == "" {
+		c.NodeName = "apps"
+	}
+	if c.NodeTags == nil {
+		c.NodeTags = []string{"tag:devportal"}
+	}
 	if c.Port == 0 {
 		c.Port = 8443
 	}
@@ -93,8 +102,17 @@ func Load() (*Config, error) {
 // AppsDir is where the store keeps the published builds.
 func (c *Config) AppsDir() string { return filepath.Join(c.DataDir, "apps") }
 
-// TLSDir holds the tailnet certificate.
+// TLSDir holds the Mac's tailnet certificate for the old address.
 func (c *Config) TLSDir() string { return filepath.Join(c.DataDir, "tls") }
+
+// NodeDir is the portal's Tailscale node's state (its keys - never copy it to another machine).
+func (c *Config) NodeDir() string { return filepath.Join(c.DataDir, "tsnet") }
+
+// NodeStatus is the node's status as the running portal last saw it (`devportal status`).
+func (c *Config) NodeStatus() string { return filepath.Join(c.DataDir, "node.json") }
+
+// Moved records when the first device reached the portal through its node.
+func (c *Config) Moved() string { return filepath.Join(c.DataDir, "moved.json") }
 
 // File is a file in ~/.config/dev-portal.
 func File(name string) string {

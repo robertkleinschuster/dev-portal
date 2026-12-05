@@ -1,7 +1,8 @@
 // devportal - the development portal: distributes self-built iOS/iPadOS apps to the owner's devices
 // over the tailnet (README.md).
 //
-//	devportal serve                              run the HTTPS server (the LaunchDaemon does this)
+//	devportal serve                              run the server (the LaunchDaemon does this)
+//	devportal status                             the portal's Tailscale node: logged in? its address, the login URL
 //	devportal publish APP.ipa [--notes TEXT]     offer a build; the one before stays for a rollback
 //	devportal rollback BUNDLE-ID                 offer the previous build again
 //	devportal apps                               the published apps
@@ -26,7 +27,7 @@ import (
 )
 
 func usage() {
-	fmt.Fprint(os.Stderr, `usage: devportal serve
+	fmt.Fprint(os.Stderr, `usage: devportal serve | status
        devportal publish APP.ipa [--notes TEXT | --notes-file FILE]
        devportal rollback BUNDLE-ID
        devportal apps
@@ -59,6 +60,8 @@ func main() {
 		if err := server.New(cfg).Run(ctx); err != nil {
 			fail(err)
 		}
+	case "status":
+		err = status(cfg)
 	case "publish":
 		err = publish(cfg, args)
 	case "rollback":

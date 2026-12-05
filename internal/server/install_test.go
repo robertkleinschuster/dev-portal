@@ -6,12 +6,17 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/robertkleinschuster/dev-portal/internal/access"
 	"github.com/robertkleinschuster/dev-portal/internal/store"
 )
 
-const testBase = "https://portal.example.ts.net:8443/"
+const (
+	testBase = "https://apps.example.ts.net/"
+	oldBase  = "https://mac.example.ts.net:8443/"
+)
 
 // testServer: the routes (without the guard, tested in package access) over a store with one release.
 func testServer(t *testing.T) (*Server, []byte) {
@@ -27,20 +32,25 @@ func testServer(t *testing.T) (*Server, []byte) {
 			t.Fatal(err)
 		}
 	}
-	s := &Server{store: store.Store{Dir: filepath.Dir(dir)}, base: testBase}
+	s := &Server{store: store.Store{Dir: filepath.Dir(dir)}, nodeBase: testBase, hostBase: oldBase}
 	return s, pkg
 }
 
-func do(s *Server, method, path string) *httptest.ResponseRecorder {
+// do serves one request as the guard hands it on: admitted, with b as its base.
+func doAt(h http.Handler, b, method, path string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	s.mux().ServeHTTP(w, httptest.NewRequest(method, path, nil))
+	h.ServeHTTP(w, withBase(httptest.NewRequest(method, path, nil), access.Decision{Verdict: access.Allowed}, b))
 	return w
+}
+
+func do(s *Server, method, path string) *httptest.ResponseRecorder {
+	return doAt(s.mux(), testBase, method, path)
 }
 
 func TestInstallRedirectsToTheCurrentBuildsInstallLink(t *testing.T) {
 	s, _ := testServer(t)
 	w := do(s, http.MethodGet, "/apps/org.example.app/install")
-	want := "itms-services://?action=download-manifest&url=https%3A%2F%2Fportal.example.ts.net%3A8443%2Fapps%2Forg.example.app%2Fmanifest.plist"
+	want := "itms-services://?action=download-manifest&url=https%3A%2F%2Fapps.example.ts.net%2Fapps%2Forg.example.app%2Fmanifest.plist"
 	if w.Code != http.StatusFound || w.Header().Get("Location") != want {
 		t.Fatalf("got %d %q, want 302 %q", w.Code, w.Header().Get("Location"), want)
 	}
@@ -61,5 +71,45 @@ func TestThePackageAnswersHeadWithItsLength(t *testing.T) {
 	}
 	if w := do(s, http.MethodGet, "/apps/org.example.app/7.ipa"); w.Code != http.StatusOK || w.Body.String() != string(pkg) {
 		t.Fatalf("GET: %d", w.Code)
+	}
+}
+
+func TestTheOldAddressMovesPagesButKeepsTheAPI(t *testing.T) {
+	s, _ := testServer(t)
+	old := s.movedPages(s.mux())
+	// before the move: everything answers at the old address, links name it
+	if w := doAt(old, oldBase, http.MethodGet, "/apps/org.example.app"); w.Code != http.StatusOK {
+		t.Fatalf("app page before the move: %d", w.Code)
+	}
+	// after: pages move to the node, the API answers here with links to the node
+	for _, p := range []string{"/", "/apps/org.example.app", "/apps/org.example.app?x=1"} {
+		w := doAt(old, testBase, http.MethodGet, p)
+		if w.Code != http.StatusPermanentRedirect || w.Header().Get("Location") != testBase[:len(testBase)-1]+p {
+			t.Errorf("%s: %d %q", p, w.Code, w.Header().Get("Location"))
+		}
+	}
+	w := doAt(old, testBase, http.MethodGet, "/api/apps/org.example.app")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"page":"https://apps.example.ts.net/apps/org.example.app"`) {
+		t.Fatalf("api after the move: %d %s", w.Code, w.Body.String())
+	}
+	for _, p := range []string{"/apps/org.example.app/install", "/apps/org.example.app/manifest.plist", "/apps/org.example.app/7.ipa"} {
+		if w := doAt(old, testBase, http.MethodGet, p); w.Code/100 == 3 && w.Code != http.StatusFound {
+			t.Errorf("%s must not move: %d", p, w.Code)
+		}
+	}
+}
+
+func TestPlainHTTPRedirectsToTheNode(t *testing.T) {
+	s, _ := testServer(t)
+	w := httptest.NewRecorder()
+	s.redirectPlain(w, httptest.NewRequest(http.MethodGet, "http://apps/apps/org.example.app?a=b", nil))
+	if w.Code != http.StatusPermanentRedirect || w.Header().Get("Location") != "https://apps.example.ts.net/apps/org.example.app?a=b" {
+		t.Fatalf("got %d %q", w.Code, w.Header().Get("Location"))
+	}
+	s.nodeBase = ""
+	w = httptest.NewRecorder()
+	s.redirectPlain(w, httptest.NewRequest(http.MethodGet, "http://apps/", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("no node yet: %d", w.Code)
 	}
 }

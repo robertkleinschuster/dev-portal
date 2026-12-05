@@ -43,16 +43,16 @@ func installLink(manifest string) string {
 	return "itms-services://?action=download-manifest&url=" + queryEscape(manifest)
 }
 
-func (s *Server) manifestURL(r *store.Release, current bool) string {
+func manifestURL(base string, r *store.Release, current bool) string {
 	if current {
-		return s.Base() + "apps/" + r.Bundle + "/manifest.plist"
+		return base + "apps/" + r.Bundle + "/manifest.plist"
 	}
-	return s.Base() + "apps/" + r.Bundle + "/builds/" + r.Build + "/manifest.plist"
+	return base + "apps/" + r.Bundle + "/builds/" + r.Build + "/manifest.plist"
 }
 
-func (s *Server) apiFor(r *store.Release) apiRelease {
+func apiFor(base string, r *store.Release) apiRelease {
 	return apiRelease{Bundle: r.Bundle, Name: r.Name, Version: r.Version, Build: r.Build, Notes: r.Notes,
-		Install: installLink(s.manifestURL(r, true)), Page: s.Base() + "apps/" + r.Bundle}
+		Install: installLink(manifestURL(base, r, true)), Page: base + "apps/" + r.Bundle}
 }
 
 // GET /api/apps/{bundle}
@@ -67,7 +67,7 @@ func (s *Server) apiApp(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal"})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.apiFor(cur))
+	writeJSON(w, http.StatusOK, apiFor(base(r), cur))
 }
 
 // GET /api/apps - every published app.
@@ -80,7 +80,7 @@ func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []apiRelease{}
 	for _, rel := range list {
-		out = append(out, s.apiFor(rel))
+		out = append(out, apiFor(base(r), rel))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
 }
@@ -90,11 +90,11 @@ func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
 // install "pending" while the app stays in front. The guard already set Cache-Control: no-store.
 func (s *Server) install(w http.ResponseWriter, r *http.Request) {
 	rel, _ := s.release(r.PathValue("bundle"), "")
-	if rel == nil || s.Base() == "" {
+	if rel == nil || base(r) == "" {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Location", installLink(s.manifestURL(rel, true))) // set directly: http.Redirect would clean the URL
+	w.Header().Set("Location", installLink(manifestURL(base(r), rel, true))) // set directly: http.Redirect would clean the URL
 	w.WriteHeader(http.StatusFound)
 }
 
@@ -121,16 +121,16 @@ func (s *Server) release(bundle, build string) (rel *store.Release, current bool
 // installer fetches for the itms-services link.
 func (s *Server) manifest(w http.ResponseWriter, r *http.Request) {
 	rel, _ := s.release(r.PathValue("bundle"), r.PathValue("build"))
-	if rel == nil || s.Base() == "" {
+	if rel == nil || base(r) == "" {
 		http.NotFound(w, r)
 		return
 	}
-	base := s.Base() + "apps/" + url.PathEscape(rel.Bundle) + "/" + rel.Build
-	assets := []any{map[string]any{"kind": "software-package", "url": base + ".ipa"}}
+	prefix := base(r) + "apps/" + url.PathEscape(rel.Bundle) + "/" + rel.Build
+	assets := []any{map[string]any{"kind": "software-package", "url": prefix + ".ipa"}}
 	if rel.HasIcon {
 		assets = append(assets,
-			map[string]any{"kind": "display-image", "url": base + ".png"},
-			map[string]any{"kind": "full-size-image", "url": base + ".png"})
+			map[string]any{"kind": "display-image", "url": prefix + ".png"},
+			map[string]any{"kind": "full-size-image", "url": prefix + ".png"})
 	}
 	m := map[string]any{"items": []any{map[string]any{
 		"assets": assets,

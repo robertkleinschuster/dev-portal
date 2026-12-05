@@ -3,21 +3,39 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/netip"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/robertkleinschuster/dev-portal/internal/access"
 )
 
 type ctxKey struct{}
 
-// decision is the access decision the middleware made for this request.
-func decision(r *http.Request) access.Decision {
-	d, _ := r.Context().Value(ctxKey{}).(access.Decision)
-	return d
+// reqInfo is what the guard settled for a request: the access decision and the base its links name.
+type reqInfo struct {
+	d    access.Decision
+	base string
 }
 
-func (s *Server) routes() http.Handler { return s.guarded(s.mux()) }
+func info(r *http.Request) reqInfo {
+	i, _ := r.Context().Value(ctxKey{}).(reqInfo)
+	return i
+}
+
+// decision is the access decision the guard made for this request.
+func decision(r *http.Request) access.Decision { return info(r).d }
+
+// base is the portal's URL as this request's links name it ("" while unknown).
+func base(r *http.Request) string { return info(r).base }
+
+// withBase is r as the guard hands it on (tests use it to skip the guard).
+func withBase(r *http.Request, d access.Decision, b string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), ctxKey{}, reqInfo{d: d, base: b}))
+}
 
 // mux is every route; GET patterns answer HEAD too (iOS's installer asks for the package's size first).
 func (s *Server) mux() *http.ServeMux {
@@ -37,7 +55,9 @@ func (s *Server) mux() *http.ServeMux {
 }
 
 // guarded answers every request only for admitted devices; the API with JSON errors, pages with HTML.
-func (s *Server) guarded(next http.Handler) http.Handler {
+// src tells who a client is; baseFor names the base for the request's links; viaNode marks the node's
+// listener, where an admitted device confirms the move.
+func (s *Server) guarded(src access.Source, viaNode bool, baseFor func() string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -46,14 +66,60 @@ func (s *Server) guarded(next http.Handler) http.Handler {
 			http.Error(w, "bad peer address", http.StatusBadRequest)
 			return
 		}
-		d := s.guard.Decide(r.Context(), ap.Addr())
-		if d.Verdict != access.Allowed || (s.Base() == "" && !d.Local) {
-			api := len(r.URL.Path) >= 5 && r.URL.Path[:5] == "/api/"
-			s.refuse(w, r, d, api)
+		d := s.guard.Decide(r.Context(), src, ap)
+		b := baseFor()
+		if d.Verdict != access.Allowed || (b == "" && !d.Local) {
+			s.refuse(w, r, d, strings.HasPrefix(r.URL.Path, "/api/"))
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, d)))
+		if viaNode && !d.Local {
+			s.confirmMove(d)
+		}
+		next.ServeHTTP(w, withBase(r, d, b))
 	})
+}
+
+// movedPages: at the old address, once the node is the portal's address, the pages a person opens in
+// Safari move there (308), and the log names each device still using it (at most hourly). The API, the install redirect, the manifests and packages and enrollment keep
+// answering: builds made before the move check for updates here, and their links now name the node.
+func (s *Server) movedPages(next http.Handler) http.Handler {
+	var mu sync.Mutex
+	seen := map[string]time.Time{} // device -> last logged
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := base(r)
+		if b != s.oldBase() {
+			if p := decision(r).Peer; p != nil {
+				mu.Lock()
+				if time.Since(seen[p.Name]) > time.Hour {
+					seen[p.Name] = time.Now()
+					log.Printf("old address: %s %s %s", p.Name, r.Method, r.URL.Path)
+				}
+				mu.Unlock()
+			}
+		}
+		if r.Method == http.MethodGet && isPage(r.URL.Path) && b != s.oldBase() {
+			w.Header().Set("Location", b[:len(b)-1]+r.URL.RequestURI())
+			w.WriteHeader(http.StatusPermanentRedirect)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// oldBase is the old address's base ("" while unknown).
+func (s *Server) oldBase() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostBase
+}
+
+// isPage: the catalog and an app's page.
+func isPage(path string) bool {
+	if path == "/" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/apps/")
+	return ok && rest != "" && !strings.Contains(rest, "/")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -59,9 +59,9 @@ func (s *Server) render(w http.ResponseWriter, status int, page string, d pageDa
 	w.Write(b.Bytes())
 }
 
-func (s *Server) view(r *store.Release, current bool) appView {
+func view(base string, r *store.Release, current bool) appView {
 	// the link is built here from a validated bundle id and build, not from client input
-	v := appView{Release: r, Install: template.URL(installLink(s.manifestURL(r, current))), Page: "/apps/" + r.Bundle}
+	v := appView{Release: r, Install: template.URL(installLink(manifestURL(base, r, current))), Page: "/apps/" + r.Bundle}
 	if r.HasIcon {
 		v.Icon = "/apps/" + r.Bundle + "/" + r.Build + ".png"
 	}
@@ -84,7 +84,7 @@ func (s *Server) view(r *store.Release, current bool) appView {
 }
 
 func (s *Server) pageBase(r *http.Request) pageData {
-	d := pageData{Base: s.Base()}
+	d := pageData{Base: base(r)}
 	if p := decision(r).Peer; p != nil {
 		d.Device = p.Name
 	}
@@ -101,7 +101,7 @@ func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
 	d.Title = "Entwickler-Portal"
 	d.Just = r.URL.Query().Get("angemeldet")
 	for _, rel := range list {
-		d.Apps = append(d.Apps, s.view(rel, true))
+		d.Apps = append(d.Apps, view(d.Base, rel, true))
 		if d.Expiry.IsZero() || rel.Profile.Expires.Before(d.Expiry) {
 			d.Expiry = rel.Profile.Expires
 		}
@@ -164,10 +164,10 @@ func (s *Server) appPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := s.pageBase(r)
-	v := s.view(cur, true)
+	v := view(d.Base, cur, true)
 	d.App, d.Title = &v, cur.Name
 	if prev != nil {
-		p := s.view(prev, false)
+		p := view(d.Base, prev, false)
 		d.Previous = &p
 	}
 	d.Expiry, d.CertEnd = cur.Profile.Expires, cur.Profile.CertExpires

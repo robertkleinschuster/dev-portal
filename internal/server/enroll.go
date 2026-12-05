@@ -31,13 +31,13 @@ func uuid() string {
 
 // GET /enroll.mobileconfig
 func (s *Server) enrollProfile(w http.ResponseWriter, r *http.Request) {
-	if s.Base() == "" {
+	if base(r) == "" {
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
 		return
 	}
 	m := map[string]any{
 		"PayloadContent": map[string]any{
-			"URL":              s.Base() + "enroll",
+			"URL":              base(r) + "enroll",
 			"DeviceAttributes": []any{"UDID", "PRODUCT", "VERSION"},
 		},
 		"PayloadOrganization": "Entwickler-Portal",
@@ -88,5 +88,5 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("enroll: %s (%s, %s) from %s", udid, e.Product, e.Version, e.Tailnet)
 	// iOS's installer follows a redirect after the profile service step by opening Safari there
-	http.Redirect(w, r, fmt.Sprintf("%s?angemeldet=%s#geraete", s.Base(), udid), http.StatusMovedPermanently)
+	http.Redirect(w, r, fmt.Sprintf("%s?angemeldet=%s#geraete", base(r), udid), http.StatusMovedPermanently)
 }

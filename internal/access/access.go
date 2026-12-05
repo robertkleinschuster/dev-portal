@@ -3,8 +3,9 @@
 // of the owner. The owner is config.json's "owner", else settled once - the tailnet's only person when
 // the portal first sees the tailnet - and kept in <data>/owner.json, so who joins later changes nothing.
 //
-// Not yet known is no "no": while there is no snapshot (Tailscale not answering, the first one not
-// taken) the answer is Unknown, which the API returns as 503 not_ready.
+// Who a device is comes from a Source: the portal's own Tailscale node answers WhoIs for each
+// connection (package node). Not yet known is no "no": while the source cannot answer (the node still
+// starting) the answer is Unknown, which the API returns as 503 not_ready.
 package access
 
 import (
@@ -13,53 +14,61 @@ import (
 	"net/netip"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/robertkleinschuster/dev-portal/internal/config"
-	"github.com/robertkleinschuster/dev-portal/internal/tailnet"
-)
-
-const (
-	snapshotFor = 5 * time.Minute  // a snapshot answers for this long
-	freshFor    = 10 * time.Second // an address it lacks: refresh, unless it is this young; least time between attempts
 )
 
 // Verdict is the answer for one client.
 type Verdict int
 
 const (
-	Unknown Verdict = iota // no snapshot yet: ask again shortly
+	Unknown Verdict = iota // the source can't answer yet: ask again shortly
 	Allowed
 	Refused
 )
+
+// Peer is a device as Tailscale names it.
+type Peer struct {
+	Name   string // MagicDNS short name
+	Login  string // its owner's login ("" for a tagged device)
+	Tagged bool   // belongs to no person
+	Shared bool   // shared in from, or connecting from, another tailnet
+}
+
+// Lookup is what a source knows about an address.
+type Lookup int
+
+const (
+	NotReady Lookup = iota // the source can't answer yet
+	Found
+	NotFound // not a device of this tailnet as the source sees it
+)
+
+// Source tells who is behind a tailnet address.
+type Source interface {
+	WhoIs(ctx context.Context, client netip.AddrPort) (Peer, Lookup)
+}
 
 // Decision is a verdict with its reason (German, shown to the user) and the device, when known.
 type Decision struct {
 	Verdict Verdict
 	Reason  string
-	Peer    *tailnet.Peer
+	Peer    *Peer
 	Local   bool // the Mac itself over loopback
 }
 
-// Guard holds the latest snapshot and the owner.
+// Guard holds the owner and decides with it.
 type Guard struct {
-	cli       tailnet.CLI
 	ownerFile string
-	fixed     string // config.json's owner
 
-	mu       sync.Mutex
-	snap     *tailnet.Snapshot
-	owner    string
-	tried    time.Time
-	inflight chan struct{} // closed when the running refresh ends; nil = none running
+	mu    sync.Mutex
+	owner string
 }
 
 // New makes a guard; ownerFixed is config.json's owner ("" = settle from the tailnet).
-func New(cli tailnet.CLI, dataDir, ownerFixed string) *Guard {
-	g := &Guard{cli: cli, ownerFile: filepath.Join(dataDir, "owner.json"), fixed: ownerFixed}
-	if ownerFixed != "" {
-		g.owner = ownerFixed
-	} else {
+func New(dataDir, ownerFixed string) *Guard {
+	g := &Guard{ownerFile: filepath.Join(dataDir, "owner.json"), owner: ownerFixed}
+	if ownerFixed == "" {
 		var o struct{ Login string }
 		if ok, err := config.ReadJSON(g.ownerFile, &o); err != nil {
 			log.Printf("access: %v", err)
@@ -70,13 +79,6 @@ func New(cli tailnet.CLI, dataDir, ownerFixed string) *Guard {
 	return g
 }
 
-// Snapshot returns the latest snapshot (nil: none yet).
-func (g *Guard) Snapshot() *tailnet.Snapshot {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.snap
-}
-
 // Owner is the admitted login ("" while not settled).
 func (g *Guard) Owner() string {
 	g.mu.Lock()
@@ -84,84 +86,43 @@ func (g *Guard) Owner() string {
 	return g.owner
 }
 
-// Refresh takes a new snapshot (one at a time; a caller while one runs waits for it).
-func (g *Guard) Refresh(ctx context.Context) {
+// Settle makes the tailnet's only person the owner, once; people are the logins owning untagged,
+// non-shared devices.
+func (g *Guard) Settle(people []string) {
 	g.mu.Lock()
-	if ch := g.inflight; ch != nil {
-		g.mu.Unlock()
-		select {
-		case <-ch:
-		case <-ctx.Done():
-		}
+	defer g.mu.Unlock()
+	if g.owner != "" {
 		return
 	}
-	ch := make(chan struct{})
-	g.inflight, g.tried = ch, time.Now()
-	g.mu.Unlock()
-
-	snap, err := g.cli.Status(context.Background()) // not ctx: waiters share it; the CLI has its own timeout
-	g.mu.Lock()
-	if err != nil {
-		log.Printf("access: %v - who a device is stays open", err)
-	} else {
-		g.snap = snap
-		g.settleOwner(snap)
-	}
-	g.inflight = nil
-	g.mu.Unlock()
-	close(ch)
-}
-
-// settleOwner: the tailnet's only person becomes the owner, once (mu held).
-func (g *Guard) settleOwner(s *tailnet.Snapshot) {
-	if g.owner != "" || len(s.People) != 1 {
-		if g.owner == "" {
-			log.Printf("access: %d people in the tailnet - set \"owner\" in config.json", len(s.People))
-		}
+	if len(people) != 1 {
+		log.Printf("access: %d people in the tailnet - set \"owner\" in config.json", len(people))
 		return
 	}
-	g.owner = s.People[0]
+	g.owner = people[0]
 	if err := config.WriteJSON(g.ownerFile, struct{ Login string }{g.owner}, 0o600); err != nil {
 		log.Printf("access: keeping the owner: %v", err)
 	}
 	log.Printf("access: owner settled: %s", g.owner)
 }
 
-// Decide answers for a client address.
-func (g *Guard) Decide(ctx context.Context, client netip.Addr) Decision {
-	client = client.Unmap()
-	if client.IsLoopback() {
+// Decide answers for a client, asking src who it is.
+func (g *Guard) Decide(ctx context.Context, src Source, client netip.AddrPort) Decision {
+	a := client.Addr().Unmap()
+	if a.IsLoopback() {
 		return Decision{Verdict: Allowed, Local: true}
 	}
-	if !tailnet.IsTailnet(client) {
+	if !IsTailnet(a) {
 		return Decision{Verdict: Refused, Reason: "Das Portal ist nur im Tailnet erreichbar."}
 	}
-	g.mu.Lock()
-	snap, tried := g.snap, g.tried
-	g.mu.Unlock()
-	known := false
-	if snap != nil {
-		_, known = snap.Peers[client]
-	}
-	age := time.Duration(1<<63 - 1)
-	if snap != nil {
-		age = time.Since(snap.Taken)
-	}
-	triedNow := !tried.IsZero() && time.Since(tried) < freshFor
-	if !triedNow && (age >= snapshotFor || (!known && age >= freshFor)) {
-		g.Refresh(ctx)
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return judge(g.snap, g.owner, client)
+	p, l := src.WhoIs(ctx, netip.AddrPortFrom(a, client.Port()))
+	return judge(p, l, g.Owner())
 }
 
-func judge(s *tailnet.Snapshot, owner string, client netip.Addr) Decision {
-	if s == nil {
+func judge(p Peer, l Lookup, owner string) Decision {
+	switch l {
+	case NotReady:
 		return Decision{Verdict: Unknown}
-	}
-	p, ok := s.Peers[client]
-	if !ok {
+	case NotFound:
 		return Decision{Verdict: Refused, Reason: "Dieses Gerät ist im Tailnet nicht bekannt."}
 	}
 	d := Decision{Verdict: Refused, Peer: &p}
@@ -178,4 +139,15 @@ func judge(s *tailnet.Snapshot, owner string, client netip.Addr) Decision {
 		d.Verdict = Allowed
 	}
 	return d
+}
+
+var (
+	tailnet4 = netip.MustParsePrefix("100.64.0.0/10")
+	tailnet6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+)
+
+// IsTailnet: a Tailscale address (CGNAT range or Tailscale's ULA prefix).
+func IsTailnet(a netip.Addr) bool {
+	a = a.Unmap()
+	return tailnet4.Contains(a) || tailnet6.Contains(a)
 }

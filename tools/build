@@ -1,5 +1,5 @@
 #!/bin/bash
-# build -- the devportal binary for this Mac (macOS 10.9): MacPorts' go-1.27, no cgo, MacPorts legacy
+# build -- the devportal binary for this Mac (macOS 10.9): MacPorts' go-1.27 (>= 1.27.3, as tsnet needs), no cgo, MacPorts legacy
 # support linked statically (clock_gettime & co. that 10.9's libSystem lacks), as the overlay's Go ports do.
 #   tools/build          -> build/devportal
 #   tools/build test     unit tests
@@ -8,7 +8,9 @@ unset DYLD_INSERT_LIBRARIES   # the Claude shell's AVX shim breaks Go's runtime
 cd "$(dirname "$0")/.."
 GO=${GO:-/opt/local/bin/go-1.27}
 MLS=${MLS:-/opt/local/lib/libMacportsLegacySupport.a}
-export CGO_ENABLED=0
+export CGO_ENABLED=0 GOTOOLCHAIN=local
+# MacPorts' go-1.27 has no default module proxy; the tsnet dependency comes through Go's public one
+export GOPROXY=${GOPROXY:-https://proxy.golang.org,direct} GOSUMDB=${GOSUMDB:-sum.golang.org}
 LDFLAGS="-s -w -extldflags=$MLS"
 case "${1:-build}" in
   build) mkdir -p build && "$GO" build -trimpath -ldflags "$LDFLAGS" -o build/devportal ./cmd/devportal && echo "build/devportal" ;;

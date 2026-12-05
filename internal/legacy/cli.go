@@ -1,6 +1,11 @@
-// Package tailnet asks the Tailscale CLI (read-only: `status --json`, and `cert` for this Mac's own
-// certificate) who is who in the tailnet. It never changes Tailscale's state - no up/down/serve/logout.
-package tailnet
+// Package legacy is the portal's old address, kept for a transition (README "Moving from the old
+// address"): https://<the Mac's MagicDNS name>:8443/ on the Mac's own tailnet addresses, with the Mac's
+// certificate, through the host's Tailscale. Builds made before the move carry that URL; once they are
+// replaced, this package and the "port" listener on the host addresses go.
+//
+// It asks the host's Tailscale CLI, read-only (`status --json` for who is who and the Mac's addresses,
+// `cert` for the Mac's certificate). It never changes Tailscale's state - no up/down/serve/set/logout.
+package legacy
 
 import (
 	"context"
@@ -12,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/robertkleinschuster/dev-portal/internal/access"
 )
 
 const (
@@ -19,26 +26,14 @@ const (
 	certTimeout   = 180 * time.Second // ACME through the coordination server
 )
 
-// Peer is one device as the snapshot names it.
-type Peer struct {
-	Node   string `json:"node"` // stable node id
-	Name   string `json:"name"` // MagicDNS short name
-	Host   string `json:"host"` // the device's own host name
-	OS     string `json:"os"`
-	Login  string `json:"login"`  // the owner's login ("" for a tagged device)
-	Tagged bool   `json:"tagged"` // belongs to no person
-	Shared bool   `json:"shared"` // shared in from another tailnet
-	Online bool   `json:"online"`
-}
-
 // Snapshot is one `tailscale status --json`.
 type Snapshot struct {
 	Taken      time.Time
-	DNSName    string              // this Mac's full MagicDNS name, without the trailing dot
-	CertDomain string              // the name `tailscale cert` issues for
-	IPs        []netip.Addr        // this Mac's tailnet addresses
-	People     []string            // logins owning untagged, non-shared devices
-	Peers      map[netip.Addr]Peer // every device (this Mac too) by each of its addresses
+	DNSName    string                     // this Mac's full MagicDNS name, without the trailing dot
+	CertDomain string                     // the name `tailscale cert` issues for
+	IPs        []netip.Addr               // this Mac's tailnet addresses
+	People     []string                   // logins owning untagged, non-shared devices
+	Peers      map[netip.Addr]access.Peer // every device (this Mac too) by each of its addresses
 }
 
 // CLI runs the tailscale command line tool.
@@ -67,12 +62,10 @@ type nodeJSON struct {
 	ID           string
 	HostName     string
 	DNSName      string
-	OS           string
 	UserID       json.Number
 	TailscaleIPs []string
 	Tags         []string
 	ShareeNode   bool
-	Online       bool
 }
 
 func parseStatus(out []byte) (*Snapshot, error) {
@@ -85,7 +78,7 @@ func parseStatus(out []byte) (*Snapshot, error) {
 	if st.BackendState != "Running" || st.Self == nil {
 		return nil, fmt.Errorf("tailscale is %q", st.BackendState)
 	}
-	s := &Snapshot{Taken: time.Now(), DNSName: strings.TrimSuffix(st.Self.DNSName, "."), Peers: map[netip.Addr]Peer{}}
+	s := &Snapshot{Taken: time.Now(), DNSName: strings.TrimSuffix(st.Self.DNSName, "."), Peers: map[netip.Addr]access.Peer{}}
 	if len(st.CertDomains) > 0 {
 		s.CertDomain = st.CertDomains[0]
 	}
@@ -107,8 +100,7 @@ func parseStatus(out []byte) (*Snapshot, error) {
 		if name == "" {
 			name = n.HostName
 		}
-		p := Peer{Node: n.ID, Name: name, Host: n.HostName, OS: n.OS, Login: st.User[n.UserID.String()].LoginName,
-			Tagged: len(n.Tags) > 0, Shared: n.ShareeNode, Online: n.Online || n == st.Self}
+		p := access.Peer{Name: name, Login: st.User[n.UserID.String()].LoginName, Tagged: len(n.Tags) > 0, Shared: n.ShareeNode}
 		if p.Tagged {
 			p.Login = "" // a tagged device belongs to no person (Tailscale lists it under a pseudo-user)
 		}
@@ -149,18 +141,7 @@ func (c CLI) Cert(ctx context.Context, domain, certFile, keyFile string) error {
 	return os.Rename(tmpCert, certFile)
 }
 
-var (
-	tailnet4 = netip.MustParsePrefix("100.64.0.0/10")
-	tailnet6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
-)
-
-// IsTailnet: a Tailscale address (CGNAT range or Tailscale's ULA prefix).
-func IsTailnet(a netip.Addr) bool {
-	a = a.Unmap()
-	return tailnet4.Contains(a) || tailnet6.Contains(a)
-}
-
-// HostPort is the listening address for ip and port ("[v6]:port" for IPv6).
-func HostPort(ip netip.Addr, port int) string {
+// hostPort is the listening address for ip and port ("[v6]:port" for IPv6).
+func hostPort(ip netip.Addr, port int) string {
 	return netip.AddrPortFrom(ip, uint16(port)).String()
 }

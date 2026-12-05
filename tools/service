@@ -1,14 +1,15 @@
 #!/bin/bash
 # service -- the portal as a LaunchDaemon (starts at boot, before anyone logs in; restarted if it ends).
-# It runs as the installing user, not root: port 8443 needs no privileges, and the published builds,
-# the certificate and ~/.config/dev-portal belong to that user. Only placing the plist in
-# /Library/LaunchDaemons needs the admin password.
+# It runs as the installing user, not root: the portal's own Tailscale node serves 443/80 inside its
+# userspace network stack (tsnet), loopback and the old address use 8443 - nothing needs privileges -
+# and the published builds, the node's state and ~/.config/dev-portal belong to that user. Only placing
+# the plist in /Library/LaunchDaemons needs the admin password.
 #
 #   tools/service install     build, copy the binary to ~/Library/Application Support/DevPortal/bin,
 #                             link it as /usr/local/bin/devportal, install + load the daemon
 #   tools/service restart     after a rebuild: copy the binary, restart the daemon
 #   tools/service uninstall
-#   tools/service status
+#   tools/service status      the process, the node (devportal status), the log's end
 set -u
 cd "$(dirname "$0")/.."
 LABEL=de.devportal
@@ -63,6 +64,7 @@ EOF
   status)
     [ -f "$PLIST" ] || { echo "not installed"; exit 1; }
     pgrep -fl "$BIN serve" || echo "installed, not running"
+    "$BIN" status
     tail -3 "$LOG_DIR/portal.log" 2>/dev/null ;;
   *) echo "usage: tools/service install | restart | uninstall | status" >&2; exit 2 ;;
 esac
