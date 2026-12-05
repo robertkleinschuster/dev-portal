@@ -108,8 +108,7 @@ func (n *Node) Maintain(ctx context.Context) Status {
 		log.Printf("node: an auth key arrived - starting the node with it")
 		n.Close()
 		n.start(key)
-	case key != "" && !running && since >= retryLogin:
-		log.Printf("node: not logged in with the auth key - trying again")
+	case key != "" && !running && since >= retryLogin: // quietly: a new refusal reason is logged below
 		n.Close()
 		n.start(key)
 	}
