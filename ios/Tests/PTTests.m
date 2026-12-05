@@ -55,7 +55,7 @@ static void testCatalog(void) {
           && [sofa.previous.build isEqualToString:@"6"] && !sofa.previous.notes && sofa.previous.published, "details");
     CHECK([sofa stateOn:@"nPhone"] == PTInstallBehind && [sofa stateOn:@"nPad"] == PTInstallCurrent && [sofa stateOn:@"nMac"] == PTInstallUnknown
           && [sofa stateOn:nil] == PTInstallUnknown, "per device");
-    CHECK(c.updatesForThisDevice.count == 1 && [c deviceWithID:@"nPad"].kind == PTDevicePad && [c deviceWithID:@"nPhone"].kind == PTDeviceOther,
+    CHECK(c.updatesForThisDevice.count == 1 && [c deviceWithID:@"nPad"].kind == PTDevicePad && [c deviceWithID:@"nPhone"].kind == PTDeviceIOS,
           "updates for this device; kinds from the model");
     PTCatalog *old = [PTCatalog catalogWithJSON:@{@"apps": @[appJSON(@"tools.robs.sofa", @"8", @[])]}];
     CHECK(old && !old.device && old.devices.count == 0 && old.updatesForThisDevice.count == 0, "a portal from before the reports");

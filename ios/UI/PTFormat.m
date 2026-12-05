@@ -62,6 +62,7 @@ NSString *PTDeviceSymbol(PTDeviceKind kind) {
     switch (kind) {
         case PTDevicePhone: return @"iphone";
         case PTDevicePad: return @"ipad";
+        case PTDeviceIOS: return @"ipad.and.iphone";
         case PTDeviceOther: return @"desktopcomputer";
     }
     return @"desktopcomputer";

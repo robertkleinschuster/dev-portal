@@ -19,7 +19,7 @@
 - (PTDeviceKind)kind {
     if ([_model hasPrefix:@"iPhone"]) return PTDevicePhone;
     if ([_model hasPrefix:@"iPad"]) return PTDevicePad;
-    return PTDeviceOther;
+    return [_os isEqualToString:@"iOS"] ? PTDeviceIOS : PTDeviceOther;
 }
 
 @end

@@ -11,6 +11,7 @@ typedef NS_ENUM(NSInteger, PTDeviceKind) {
     PTDeviceOther,
     PTDevicePhone,
     PTDevicePad,
+    PTDeviceIOS,      // iOS, model unknown (Tailscale doesn't always say): iPhone or iPad
 };
 
 // a device that reported builds, by its Tailscale identity
@@ -20,7 +21,7 @@ typedef NS_ENUM(NSInteger, PTDeviceKind) {
 @property (nonatomic, readonly, copy) NSString *os;           // "iOS", ... ("" when unknown)
 @property (nonatomic, readonly, copy) NSString *model;        // Apple's identifier ("iPad13,18"; "" when unknown)
 @property (nonatomic, readonly, nullable) NSDate *seen;       // its latest report
-// from the model identifier (Apple's prefixes "iPhone", "iPad"); Other when there is none
+// from the model identifier (Apple's prefixes "iPhone", "iPad"); without one IOS for os "iOS", else Other
 @property (nonatomic, readonly) PTDeviceKind kind;
 @end
 
