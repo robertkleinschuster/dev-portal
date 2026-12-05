@@ -17,19 +17,23 @@ func decision(r *http.Request) access.Decision {
 	return d
 }
 
-func (s *Server) routes() http.Handler {
+func (s *Server) routes() http.Handler { return s.guarded(s.mux()) }
+
+// mux is every route; GET patterns answer HEAD too (iOS's installer asks for the package's size first).
+func (s *Server) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.catalog)
 	mux.HandleFunc("GET /apps/{bundle}", s.appPage)
 	mux.HandleFunc("GET /apps/{bundle}/manifest.plist", s.manifest)
 	mux.HandleFunc("GET /apps/{bundle}/builds/{build}/manifest.plist", s.manifest)
+	mux.HandleFunc("GET /apps/{bundle}/install", s.install)
 	mux.HandleFunc("GET /apps/{bundle}/{file}", s.appFile)
 	mux.HandleFunc("GET /api/apps", s.apiApps)
 	mux.HandleFunc("GET /api/apps/{bundle}", s.apiApp)
 	mux.HandleFunc("GET /enroll.mobileconfig", s.enrollProfile)
 	mux.HandleFunc("POST /enroll", s.enroll)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	return s.guarded(mux)
+	return mux
 }
 
 // guarded answers every request only for admitted devices; the API with JSON errors, pages with HTML.

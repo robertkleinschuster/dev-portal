@@ -85,6 +85,19 @@ func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"apps": out})
 }
 
+// GET /apps/{bundle}/install - a redirect to the current build's itms-services link. iOS starts the
+// install at once when Safari follows it; an app opening the itms-services link itself leaves the
+// install "pending" while the app stays in front. The guard already set Cache-Control: no-store.
+func (s *Server) install(w http.ResponseWriter, r *http.Request) {
+	rel, _ := s.release(r.PathValue("bundle"), "")
+	if rel == nil || s.Base() == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Location", installLink(s.manifestURL(rel, true))) // set directly: http.Redirect would clean the URL
+	w.WriteHeader(http.StatusFound)
+}
+
 // release finds the current release, or the previous one when build names it.
 func (s *Server) release(bundle, build string) (rel *store.Release, current bool) {
 	cur, prev, err := s.store.Get(bundle)

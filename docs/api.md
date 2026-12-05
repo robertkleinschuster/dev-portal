@@ -52,11 +52,20 @@ The newest published build of the app.
   is replaced in place (its data stays). `page` is the app's page in the catalog.
 - Answers carry `Cache-Control: no-store`.
 
+## `GET <base>apps/<bundle-id>/install`
+
+`302 Found` with `Location:` the app's `install` link (the same itms-services link as above, current build),
+`Cache-Control: no-store`; `404` when nothing is published; the same access rules as every route (403/503 as
+HTML pages). **Apps start an update by opening this URL** (`openURL:` with the https URL, so Safari comes to
+the front and follows the redirect), not the itms-services link itself: iOS leaves an install that an app
+starts itself "pending" while that app stays in front; from Safari it installs at once.
+
 ## Files
 
 - `<base>apps/<bundle-id>/manifest.plist` - the install manifest of the current build.
 - `<base>apps/<bundle-id>/<build>.ipa` - the package (the build is in the name, so a URL never names
-  different contents; only the current and the previous build exist).
+  different contents; only the current and the previous build exist). Answers `HEAD` with `200` and
+  `Content-Length` (iOS's installer asks for the size first and hangs without it).
 - `<base>apps/<bundle-id>/<build>.png` - its icon, when the package has one.
 - `<base>apps/<bundle-id>/builds/<build>/manifest.plist` - the previous build's manifest (rollback on
   the device).
